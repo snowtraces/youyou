@@ -84,6 +84,16 @@ export interface DashboardSnapshot {
     "notifications": Notification[] | null;
 }
 
+/**
+ * Deliverable is the concrete artifact a task promises to produce. It is set
+ * while planning (before any data is collected) so file path and acceptance
+ * requirements are part of the durable plan instead of an afterthought.
+ */
+export interface Deliverable {
+    "path": string;
+    "requirements"?: string[] | null;
+}
+
 export interface Device {
     "id": string;
     "device_name": string;
@@ -214,8 +224,19 @@ export interface Notification {
 
 export interface Plan {
     "goal": string;
+    "deliverable"?: Deliverable | null;
     "steps": PlanStep[] | null;
     "recovery"?: PlanRecovery | null;
+    "continuation"?: PlanContinuation | null;
+}
+
+/**
+ * PlanContinuation records how many evidence-driven follow-up planning rounds
+ * the task has used. It is persisted with the plan so recovery cannot loop.
+ */
+export interface PlanContinuation {
+    "round": number;
+    "max_rounds"?: number;
 }
 
 export interface PlanRecovery {

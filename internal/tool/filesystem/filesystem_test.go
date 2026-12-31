@@ -100,6 +100,29 @@ func TestScopeAndProtectedRootsAreEnforced(t *testing.T) {
 	}
 }
 
+func TestSearchDoesNotReportEmptyScopeAsNoMatch(t *testing.T) {
+	adapters, root, _ := setup(t)
+	empty := filepath.Join(root, "raw", "gongbao")
+	if err := os.MkdirAll(empty, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	noFiles := call(t, adapters["filesystem.search"], map[string]any{"path": empty, "query": "年末全国人口"})
+	if noFiles.Success || !strings.Contains(noFiles.Error, "未扫描任何文件") {
+		t.Fatalf("empty directory must not be reported as a successful no-match search: %+v", noFiles)
+	}
+	if noFiles.Data["files_scanned"] != 0 {
+		t.Fatalf("expected files_scanned=0: %+v", noFiles.Data)
+	}
+
+	if err := os.WriteFile(filepath.Join(root, "note.txt"), []byte("只有普通文本\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	noMatch := call(t, adapters["filesystem.search"], map[string]any{"path": root, "query": "不存在的关键词"})
+	if !noMatch.Success || !strings.Contains(noMatch.Output, "已扫描 1 个文件") || !strings.Contains(noMatch.Output, "未找到匹配项") {
+		t.Fatalf("a real no-match scan should say how many files were inspected: %+v", noMatch)
+	}
+}
+
 func TestBinaryReadIsRejected(t *testing.T) {
 	adapters, root, _ := setup(t)
 	file := filepath.Join(root, "binary.dat")

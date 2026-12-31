@@ -487,7 +487,22 @@ func (a *Adapter) search(ctx context.Context, raw json.RawMessage) (*types.ToolR
 		lines = append(lines, fmt.Sprintf("%s:%d: %s", match.Path, match.Line, match.Text))
 	}
 	if len(lines) == 0 {
-		lines = []string{"未找到匹配项"}
+		if filesScanned == 0 {
+			// "No files were inspected" is not evidence that a keyword is
+			// absent. Treating it as a successful search previously let an
+			// empty raw/download directory masquerade as "no match" and drove
+			// the planner to keep writing templates instead of fixing the
+			// missing source data.
+			return &types.ToolResult{
+				Success: false,
+				Error:   "未扫描任何文件（files_scanned=0）：目标目录为空、文件被筛选条件排除或超过大小限制；这不等于内容中不存在该关键词。请先列出目录确认文件存在，或调整筛选条件后重试。",
+				Data:    map[string]any{"matches": matches, "truncated": truncated, "files_scanned": filesScanned},
+				Metadata: map[string]any{
+					"untrusted": true, "content_kind": "search-results",
+				},
+			}, nil
+		}
+		lines = []string{fmt.Sprintf("已扫描 %d 个文件，未找到匹配项", filesScanned)}
 	}
 	return &types.ToolResult{
 		Success:  true,

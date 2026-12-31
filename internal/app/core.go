@@ -169,7 +169,7 @@ func New(cfg Config) (*Core, error) {
 			return cleanup(err)
 		}
 	}
-	if err := register(websearch.New()); err != nil {
+	if err := register(websearch.New(), websearch.NewFetcher()); err != nil {
 		return cleanup(err)
 	}
 	externalCfg := external.Config{}

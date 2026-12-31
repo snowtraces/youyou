@@ -314,23 +314,105 @@ func (s *Store) ReplacePlan(taskID string, plan *types.Plan, steps []types.TaskS
 		return fmt.Errorf("clear task steps: %w", err)
 	}
 	for _, step := range steps {
-		inputJSON, err := encodeJSON(step.Input)
-		if err != nil {
+		if err := insertTaskStep(tx, step); err != nil {
 			return err
 		}
-		outputJSON, err := encodeJSON(step.Output)
-		if err != nil {
-			return err
+	}
+	return tx.Commit()
+}
+
+func insertTaskStep(tx *sql.Tx, step types.TaskStep) error {
+	inputJSON, err := encodeJSON(step.Input)
+	if err != nil {
+		return err
+	}
+	outputJSON, err := encodeJSON(step.Output)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(`INSERT INTO task_steps
+		(id, task_id, sequence, title, step_type, tool_name, status, input_json, output_json,
+		 error_message, execution_id, risk_level, attempt, started_at, completed_at)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		step.ID, step.TaskID, step.Sequence, step.Title, step.StepType, nullable(step.ToolName),
+		string(step.Status), inputJSON, outputJSON, nullable(step.ErrorMessage), nullable(step.ExecutionID),
+		int(step.RiskLevel), step.Attempt, nullableInt(step.StartedAt), nullableInt(step.CompletedAt))
+	if err != nil {
+		return fmt.Errorf("insert task step: %w", err)
+	}
+	return nil
+}
+
+// AppendPlanSteps stores updated plan metadata and inserts only the new steps.
+// Unlike ReplacePlan it never deletes earlier steps, so their tool_executions
+// records (ON DELETE CASCADE on step_id) and the evidence they hold survive
+// evidence-driven continuation rounds.
+func (s *Store) AppendPlanSteps(taskID string, plan *types.Plan, newSteps []types.TaskStep) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	planJSON, err := encodeJSON(plan)
+	if err != nil {
+		return err
+	}
+	res, err := tx.Exec(`UPDATE tasks SET plan_json=?, tools_json=?, updated_at=? WHERE id=? AND status=?`,
+		planJSON, toolsJSONFromPlan(plan), types.NowMS(), taskID, string(types.TaskRunning))
+	if err != nil {
+		return fmt.Errorf("store task plan: %w", err)
+	}
+	if affected, _ := res.RowsAffected(); affected == 0 {
+		return ErrConflict
+	}
+	for _, step := range newSteps {
+		if err := insertTaskStep(tx, step); err != nil {
+			return fmt.Errorf("append task step: %w", err)
 		}
-		_, err = tx.Exec(`INSERT INTO task_steps
-			(id, task_id, sequence, title, step_type, tool_name, status, input_json, output_json,
-			 error_message, execution_id, risk_level, attempt, started_at, completed_at)
-			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-			step.ID, step.TaskID, step.Sequence, step.Title, step.StepType, nullable(step.ToolName),
-			string(step.Status), inputJSON, outputJSON, nullable(step.ErrorMessage), nullable(step.ExecutionID),
-			int(step.RiskLevel), step.Attempt, nullableInt(step.StartedAt), nullableInt(step.CompletedAt))
-		if err != nil {
-			return fmt.Errorf("insert task step: %w", err)
+	}
+	return tx.Commit()
+}
+
+// ReplacePlanFrom atomically replaces only the plan suffix starting at keep
+// existing steps. Steps before keep (and their tool_executions history) remain
+// untouched. steps is the complete combined plan; entries from keep onward are
+// inserted as the replacement suffix.
+func (s *Store) ReplacePlanFrom(taskID string, plan *types.Plan, keep int, steps []types.TaskStep) error {
+	if keep < 0 {
+		keep = 0
+	}
+	if keep > len(steps) {
+		return fmt.Errorf("replace plan: keep %d exceeds %d steps", keep, len(steps))
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	planJSON, err := encodeJSON(plan)
+	if err != nil {
+		return err
+	}
+	current := ""
+	if keep < len(steps) {
+		current = steps[keep].ID
+	} else if len(steps) > 0 {
+		current = steps[0].ID
+	}
+	res, err := tx.Exec(`UPDATE tasks SET plan_json=?, current_step_id=?, tools_json=?, updated_at=? WHERE id=? AND status=?`,
+		planJSON, nullable(current), toolsJSONFromPlan(plan), types.NowMS(), taskID, string(types.TaskRunning))
+	if err != nil {
+		return fmt.Errorf("store task plan: %w", err)
+	}
+	if affected, _ := res.RowsAffected(); affected == 0 {
+		return ErrConflict
+	}
+	if _, err := tx.Exec(`DELETE FROM task_steps WHERE task_id=? AND sequence>?`, taskID, keep); err != nil {
+		return fmt.Errorf("clear task step suffix: %w", err)
+	}
+	for _, step := range steps[keep:] {
+		if err := insertTaskStep(tx, step); err != nil {
+			return fmt.Errorf("insert replacement task step: %w", err)
 		}
 	}
 	return tx.Commit()
@@ -370,13 +452,13 @@ func (s *Store) PersistCheckpoint(cp *types.Checkpoint) error {
 	if err != nil {
 		return fmt.Errorf("insert checkpoint: %w", err)
 	}
-	result, err := tx.Exec(`UPDATE tasks SET checkpoint_json=?, current_step_id=?, updated_at=? WHERE id=?`,
-		stateJSON, nullable(cp.CurrentStepID), cp.LastPersistedAt, cp.TaskID)
+	result, err := tx.Exec(`UPDATE tasks SET checkpoint_json=?, current_step_id=?, updated_at=? WHERE id=? AND status=?`,
+		stateJSON, nullable(cp.CurrentStepID), cp.LastPersistedAt, cp.TaskID, string(cp.TaskStatus))
 	if err != nil {
 		return fmt.Errorf("update task checkpoint: %w", err)
 	}
 	if affected, _ := result.RowsAffected(); affected == 0 {
-		return ErrNotFound
+		return ErrConflict
 	}
 	return tx.Commit()
 }

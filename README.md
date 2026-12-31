@@ -29,10 +29,10 @@
 | 模块 | 能力 |
 |---|---|
 | 对话 | 多轮历史、Markdown/代码块、会话重命名/置顶/删除、全文搜索、消息转独立任务、会话级工作区 |
-| Agent Runtime | 意图路由、离线确定性指令、OpenAI 兼容模型规划、执行计划校验、多步骤执行、工具失败后的有限次 AI 修复 |
+| Agent Runtime | 意图路由、离线确定性指令、OpenAI 兼容模型规划、交付物契约与验收、执行计划校验、多步骤执行、基于真实证据的有限次续规划、工具失败后的有限次 AI 修复 |
 | 持久任务 | 10 个状态、SQLite 步骤/事件/审批/工具记录、Checkpoint、暂停/恢复/取消、幂等重试、崩溃恢复保护 |
 | 安全审批 | L0–L4 风险分级、L2 默认自动放行且可关闭、L3/L4 审批持久化、高危命令拦截、任务级工作区隔离 |
-| 工具 | FileSystem、PowerShell/Shell、Codex/DSH Adapter、MCP stdio、内置调度工具、网页搜索多引擎回退 |
+| 工具 | FileSystem、PowerShell/Shell、Codex/DSH Adapter、MCP stdio、内置调度工具、网页搜索多引擎回退与网页正文读取 `web.fetch` |
 | 记忆与自动化 | 五类长期记忆、FTS5 搜索、单次/每日/每周/间隔定时任务、运行历史和 Windows Toast 通知 |
 | 模型与语音 | 多模型配置与连接测试；SenseVoice 本地推理（按需下载校验）或自定义命令型 ASR |
 | 桌面与运行时 | 托盘、单实例、深浅主题、响应式布局；同一个 exe 提供桌面、无窗口 Agent Gateway 和数据维护模式 |
@@ -132,7 +132,8 @@ SQLite 使用 WAL、外键、版本化迁移与只追加任务事件。备份使
 ## 安全与隐私
 
 - **本地优先不等于离线。** 使用云端模型时，任务上下文会发送给所选模型服务；`web.search`
-  会把查询发送给当前搜索服务及其备选引擎。
+  会把查询发送给当前搜索服务及其备选引擎；`web.fetch` 会直接请求检索结果或页面内链接指向的
+  公网地址，并把提取出的正文作为不可信数据交回模型。
 - **审批不是由模型决定的。** 工具注册表确定基础风险，安全策略独立校验路径、命令和审批条件。
   普通 L2 操作（本地写入、构建、常规命令）默认自动放行，可在「设置 → 安全」关闭
   “自动通过普通 L2 操作”；L3/L4 操作必须审批，L4 每次执行单独审批。
@@ -162,7 +163,7 @@ flowchart LR
     ENGINE --> SEC["Security Service"]
     ENGINE --> DB[(SQLite + FTS5)]
     MEM["Memory Service"] --> DB
-    REG --> LOCAL["FileSystem / Shell / Codex / DSH / MCP / web.search"]
+    REG --> LOCAL["FileSystem / Shell / Codex / DSH / MCP / web.search / web.fetch"]
     CORE --> BUS["Event Bus"] -->|youyou:event / WebSocket| UI
 ```
 

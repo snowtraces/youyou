@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -25,22 +26,24 @@ import (
 )
 
 type Config struct {
-	MaxConcurrentTasks int
-	MaxTaskSteps       int
-	MaxRetries         int
-	MaxAIRepairRounds  int
-	RetryDelay         time.Duration
-	PollInterval       time.Duration
+	MaxConcurrentTasks    int
+	MaxTaskSteps          int
+	MaxRetries            int
+	MaxAIRepairRounds     int
+	MaxContinuationRounds int
+	RetryDelay            time.Duration
+	PollInterval          time.Duration
 }
 
 func DefaultConfig() Config {
 	return Config{
-		MaxConcurrentTasks: 2,
-		MaxTaskSteps:       20,
-		MaxRetries:         1,
-		MaxAIRepairRounds:  2,
-		RetryDelay:         350 * time.Millisecond,
-		PollInterval:       200 * time.Millisecond,
+		MaxConcurrentTasks:    2,
+		MaxTaskSteps:          20,
+		MaxRetries:            1,
+		MaxAIRepairRounds:     2,
+		MaxContinuationRounds: 6,
+		RetryDelay:            350 * time.Millisecond,
+		PollInterval:          200 * time.Millisecond,
 	}
 }
 
@@ -55,8 +58,43 @@ type PlanOutcome struct {
 }
 
 type FinalizeRequest struct {
-	Task  *types.Task
-	Steps []types.TaskStep
+	Task               *types.Task
+	Steps              []types.TaskStep
+	DeliverableState   *DeliverableState
+	ContinuationReason string
+}
+
+// DeliverableState is a snapshot of the real artifact on disk, not a claim
+// copied from a tool's success flag. It is handed to the continuation planner
+// and the finalizer so they judge what was actually produced.
+type DeliverableState struct {
+	Path          string   `json:"path"`
+	Exists        bool     `json:"exists"`
+	Bytes         int64    `json:"bytes,omitempty"`
+	Content       string   `json:"content,omitempty"`
+	Truncated     bool     `json:"truncated,omitempty"`
+	ScanTruncated bool     `json:"scan_truncated,omitempty"`
+	Error         string   `json:"error,omitempty"`
+	Placeholders  []string `json:"placeholder_markers,omitempty"`
+}
+
+// ContinueRequest asks the planner what to do after the current plan has been
+// executed. Tool outputs are included so a research step and the writing step
+// do not have to happen in the same pre-computed batch.
+type ContinueRequest struct {
+	Task             *types.Task
+	Messages         []types.Message
+	Steps            []types.TaskStep
+	DeliverableState *DeliverableState
+	Round            int
+	MaxRounds        int
+}
+
+// ContinuationPlanner is optional so deterministic/offline planners and test
+// doubles do not need to implement it. The model-backed planner implements it
+// to inspect evidence and either add follow-up steps or finish.
+type ContinuationPlanner interface {
+	Continue(ctx context.Context, req ContinueRequest) (*PlanOutcome, error)
 }
 
 type FailureAnalysisRequest struct {
@@ -154,6 +192,9 @@ func NewEngine(store *storage.Store, registry *tool.Registry, sec *security.Serv
 	}
 	if cfg.MaxAIRepairRounds < 0 {
 		cfg.MaxAIRepairRounds = 0
+	}
+	if cfg.MaxContinuationRounds <= 0 {
+		cfg.MaxContinuationRounds = defaults.MaxContinuationRounds
 	}
 	if cfg.RetryDelay <= 0 {
 		cfg.RetryDelay = defaults.RetryDelay
@@ -860,7 +901,7 @@ func (e *Engine) validatePlan(task *types.Task, outcome *PlanOutcome) (*types.Pl
 	if len(outcome.Plan.Steps) > e.cfg.MaxTaskSteps {
 		return nil, nil, fmt.Errorf("执行计划超过最大步骤数 %d", e.cfg.MaxTaskSteps)
 	}
-	plan := &types.Plan{Goal: strings.TrimSpace(outcome.Plan.Goal)}
+	plan := &types.Plan{Goal: strings.TrimSpace(outcome.Plan.Goal), Deliverable: normalizeDeliverable(outcome.Plan.Deliverable)}
 	if plan.Goal == "" {
 		plan.Goal = task.Title
 	}
@@ -907,6 +948,30 @@ func (e *Engine) validatePlan(task *types.Task, outcome *PlanOutcome) (*types.Pl
 		})
 	}
 	return plan, steps, nil
+}
+
+func normalizeDeliverable(candidate *types.Deliverable) *types.Deliverable {
+	if candidate == nil {
+		return nil
+	}
+	path := strings.TrimSpace(candidate.Path)
+	requirements := make([]string, 0, len(candidate.Requirements))
+	seen := make(map[string]bool, len(candidate.Requirements))
+	for _, raw := range candidate.Requirements {
+		requirement := strings.TrimSpace(raw)
+		if requirement == "" || seen[requirement] {
+			continue
+		}
+		seen[requirement] = true
+		requirements = append(requirements, requirement)
+		if len(requirements) == 16 {
+			break
+		}
+	}
+	if path == "" && len(requirements) == 0 {
+		return nil
+	}
+	return &types.Deliverable{Path: filepath.ToSlash(path), Requirements: requirements}
 }
 
 func stepTitle(toolName string) string {

@@ -136,9 +136,26 @@ type TaskCreateInput struct {
 }
 
 type Plan struct {
-	Goal     string        `json:"goal"`
-	Steps    []PlanStep    `json:"steps"`
-	Recovery *PlanRecovery `json:"recovery,omitempty"`
+	Goal         string            `json:"goal"`
+	Deliverable  *Deliverable      `json:"deliverable,omitempty"`
+	Steps        []PlanStep        `json:"steps"`
+	Recovery     *PlanRecovery     `json:"recovery,omitempty"`
+	Continuation *PlanContinuation `json:"continuation,omitempty"`
+}
+
+// Deliverable is the concrete artifact a task promises to produce. It is set
+// while planning (before any data is collected) so file path and acceptance
+// requirements are part of the durable plan instead of an afterthought.
+type Deliverable struct {
+	Path         string   `json:"path"`
+	Requirements []string `json:"requirements,omitempty"`
+}
+
+// PlanContinuation records how many evidence-driven follow-up planning rounds
+// the task has used. It is persisted with the plan so recovery cannot loop.
+type PlanContinuation struct {
+	Round     int `json:"round"`
+	MaxRounds int `json:"max_rounds,omitempty"`
 }
 
 type PlanRecovery struct {

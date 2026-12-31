@@ -33,6 +33,7 @@ type fakePlanner struct {
 	reconcileErr      error
 	planErr           error
 	final             string
+	finalizeRequests  []FinalizeRequest
 }
 
 func (p *fakePlanner) Plan(_ context.Context, _ PlanRequest) (*PlanOutcome, error) {
@@ -51,9 +52,10 @@ func (p *fakePlanner) Plan(_ context.Context, _ PlanRequest) (*PlanOutcome, erro
 	return out, nil
 }
 
-func (p *fakePlanner) Finalize(_ context.Context, _ FinalizeRequest) (string, error) {
+func (p *fakePlanner) Finalize(_ context.Context, req FinalizeRequest) (string, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.finalizeRequests = append(p.finalizeRequests, req)
 	return p.final, nil
 }
 

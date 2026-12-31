@@ -134,11 +134,11 @@ func (e *Engine) executePlan(ctx context.Context, taskID string) {
 				return
 			}
 			if startIdx >= len(steps) {
-				e.finalizeSuccess(ctx, taskID)
+				e.continueOrFinalize(ctx, taskID)
 				return
 			}
 		} else {
-			e.finalizeSuccess(ctx, taskID)
+			e.continueOrFinalize(ctx, taskID)
 			return
 		}
 	}
@@ -231,7 +231,7 @@ func (e *Engine) executePlan(ctx context.Context, taskID string) {
 	}
 	current, err := e.store.GetTask(taskID)
 	if err == nil && current.Status == types.TaskRunning {
-		e.finalizeSuccess(ctx, taskID)
+		e.continueOrFinalize(ctx, taskID)
 	}
 }
 
@@ -512,6 +512,10 @@ func (e *Engine) repairFailedPlan(ctx context.Context, taskID string, steps []ty
 	if err != nil {
 		return nil, 0, fmt.Errorf("修正版计划校验失败：%w", err)
 	}
+	if task.Plan != nil {
+		plan.Deliverable = task.Plan.Deliverable
+		plan.Continuation = task.Plan.Continuation
+	}
 	if len(repairedSteps) == 0 {
 		return nil, 0, errors.New("修复结果没有可执行步骤")
 	}
@@ -533,7 +537,7 @@ func (e *Engine) repairFailedPlan(ctx context.Context, taskID string, steps []ty
 			Tool: combined[i].ToolName, Input: combined[i].Input,
 		})
 	}
-	if err := e.store.ReplacePlan(taskID, plan, combined); err != nil {
+	if err := e.store.ReplacePlanFrom(taskID, plan, failedIndex, combined); err != nil {
 		return nil, 0, fmt.Errorf("保存修正版计划失败：%w", err)
 	}
 	restartAt := failedIndex
@@ -595,7 +599,7 @@ func (e *Engine) reconcileAfterRepair(ctx context.Context, taskID string, steps 
 	if goal == "" {
 		goal = task.Plan.Goal
 	}
-	newPlan := &types.Plan{Goal: goal}
+	newPlan := &types.Plan{Goal: goal, Deliverable: task.Plan.Deliverable, Continuation: task.Plan.Continuation}
 	var suffix []types.TaskStep
 	if len(suffixPlan.Steps) > 0 {
 		_, suffix, err = e.validatePlan(current, &PlanOutcome{Plan: suffixPlan})
@@ -613,7 +617,7 @@ func (e *Engine) reconcileAfterRepair(ctx context.Context, taskID string, steps 
 		combined[i].Sequence = i + 1
 		newPlan.Steps = append(newPlan.Steps, planStepFromTaskStep(combined[i]))
 	}
-	if err := e.store.ReplacePlan(taskID, newPlan, combined); err != nil {
+	if err := e.store.ReplacePlanFrom(taskID, newPlan, len(steps), combined); err != nil {
 		return nil, 0, fmt.Errorf("保存修复后计划失败：%w", err)
 	}
 	restartAt := len(steps)
@@ -807,7 +811,7 @@ func planGoal(plan *types.Plan) string {
 	return plan.Goal
 }
 
-func (e *Engine) finalizeSuccess(ctx context.Context, taskID string) {
+func (e *Engine) finalizeSuccess(ctx context.Context, taskID, continuationReason string) {
 	task, err := e.store.GetTask(taskID)
 	if err != nil || task.Status != types.TaskRunning {
 		return
@@ -818,16 +822,24 @@ func (e *Engine) finalizeSuccess(ctx context.Context, taskID string) {
 		return
 	}
 	outputs := collectStepOutputs(steps)
+	state := deliverableState(task)
 	content := ""
 	if e.planner != nil {
-		content, _ = e.planner.Finalize(ctx, FinalizeRequest{Task: task, Steps: steps})
+		content, _ = e.planner.Finalize(ctx, FinalizeRequest{
+			Task: task, Steps: steps, DeliverableState: state, ContinuationReason: continuationReason,
+		})
 	}
 	if e.isStopping() || ctx.Err() != nil {
 		return
 	}
 	if strings.TrimSpace(content) == "" {
-		content = fallbackSummary(outputs)
+		if strings.TrimSpace(continuationReason) != "" {
+			content = "检查说明：" + strings.TrimSpace(continuationReason)
+		} else {
+			content = fallbackSummary(outputs)
+		}
 	}
+	content = prependDeliverableWarnings(task, state, content)
 	e.completeTask(taskID, content, outputs)
 }
 

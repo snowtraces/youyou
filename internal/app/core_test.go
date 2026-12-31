@@ -70,7 +70,7 @@ func TestCoreOfflineReadFlowPersistsEverything(t *testing.T) {
 	if health.Status != "running" || health.ToolsRegistered < 16 || health.DatabasePath == "" {
 		t.Fatalf("health = %+v", health)
 	}
-	for _, name := range []string{"schedule.create", "schedule.list", "memory.list", "task.list", "powershell.run", "web.search"} {
+	for _, name := range []string{"schedule.create", "schedule.list", "memory.list", "task.list", "powershell.run", "web.search", "web.fetch"} {
 		if _, err := core.Registry.Get(name); err != nil {
 			t.Fatalf("expected tool %s registered: %v", name, err)
 		}

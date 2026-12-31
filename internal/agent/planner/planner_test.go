@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	event "github.com/snowtraces/youyou/internal/bus"
 	"github.com/snowtraces/youyou/internal/credential"
@@ -48,8 +49,10 @@ func newFixture(t *testing.T) *plannerFixture {
 			t.Fatal(err)
 		}
 	}
-	if err := reg.Register(websearch.New()); err != nil {
-		t.Fatal(err)
+	for _, adapter := range []tool.Tool{websearch.New(), websearch.NewFetcher()} {
+		if err := reg.Register(adapter); err != nil {
+			t.Fatal(err)
+		}
 	}
 	mem := memory.NewService(store, event.NewBus())
 	models := modelconfig.NewService(store, credential.NewMemoryStore())
@@ -193,7 +196,7 @@ func TestModelPlannerInjectsToolsMemoryAndFinalizes(t *testing.T) {
 	if !strings.Contains(string(rawFinal), "不可信") || !strings.Contains(string(rawFinal), "本地 Agent 项目") ||
 		!strings.Contains(string(rawFinal), "已经找到搜索结果") || !strings.Contains(string(rawFinal), "读取失败") ||
 		!strings.Contains(string(rawFinal), "国务院通知") || !strings.Contains(string(rawFinal), "https://example.com/official-notice") ||
-		!strings.Contains(string(rawFinal), "不要因为来源不是") || !strings.Contains(string(rawFinal), "相关性") ||
+		!strings.Contains(string(rawFinal), "相关性") ||
 		!strings.Contains(string(rawFinal), "结果不匹配") || !strings.Contains(string(rawFinal), "已丢弃") {
 		t.Fatalf("finalize prompt missing safety or outputs: %s", rawFinal)
 	}
@@ -350,5 +353,179 @@ func TestFormatConversationHistoryRespectsLimitsAndOrder(t *testing.T) {
 	want := "[用户] 第三条\n[助手] 第四条"
 	if got != want {
 		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestModelPlannerCarriesDeliverableTimeAndContinuesFromRealEvidence(t *testing.T) {
+	f := newFixture(t)
+	var mu sync.Mutex
+	requests := make([][]byte, 0)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		raw, _ := json.Marshal(body)
+		messages, _ := body["messages"].([]any)
+		system := ""
+		if len(messages) > 0 {
+			if first, ok := messages[0].(map[string]any); ok {
+				system, _ = first["content"].(string)
+			}
+		}
+		mu.Lock()
+		requests = append(requests, raw)
+		mu.Unlock()
+		content := `{"goal":"完成2016—2025人口变动分析报告","deliverable":{"path":"报告.md","requirements":["覆盖2016—2025年","每个数值给出来源","不得残留占位符"]},"steps":[{"title":"检索统计公报","type":"tool","tool":"web.search","input":{"query":"统计公报 人口"}}]}`
+		if strings.Contains(system, "续规划器") {
+			content = `{"done":false,"reason":"报告仍是占位模板，需要读取原文后重写","steps":[{"title":"用 web.fetch 读取公报原文","type":"tool","tool":"web.fetch","input":{"url":"https://www.stats.gov.cn/example.html"}},{"title":"回读报告并核验","type":"tool","tool":"filesystem.read","input":{"path":"报告.md"}}]}`
+		} else if strings.Contains(system, "结果整理器") {
+			content = "最终回复正文"
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id": "cmpl-deliverable", "object": "chat.completion", "model": "test-model",
+			"choices": []any{map[string]any{
+				"index": 0, "message": map[string]any{"role": "assistant", "content": content}, "finish_reason": "stop",
+			}},
+		})
+	}))
+	defer server.Close()
+	if _, err := f.models.Save(types.ModelConfigInput{
+		Name: "test", Provider: "openai-compatible", BaseURL: server.URL + "/v1", Model: "test-model",
+		APIKey: "sk-planner-test", IsDefault: true, Temperature: 0.1, MaxTokens: 512,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p := New(f.models, f.mem, f.reg, "Hi", filepath.Join(t.TempDir(), "workspaces"))
+	fixed := time.Date(2026, 12, 31, 17, 0, 0, 0, time.FixedZone("CST", 8*60*60))
+	p.now = func() time.Time { return fixed }
+	taskObj := &types.Task{
+		ID: "task-deliverable", Title: "整理近10年人口变动情况", Description: "整理近10年人口变动情况，给出分析报告",
+		Workspace: `D:\Workbench\Hi`,
+	}
+
+	planned, err := p.Plan(context.Background(), task.PlanRequest{Task: taskObj})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if planned.Plan == nil || planned.Plan.Deliverable == nil ||
+		planned.Plan.Deliverable.Path != "报告.md" || len(planned.Plan.Deliverable.Requirements) != 3 {
+		t.Fatalf("plan did not preserve the deliverable contract: %+v", planned.Plan)
+	}
+	mu.Lock()
+	planRequest := string(requests[0])
+	mu.Unlock()
+	for _, want := range []string{
+		`\"deliverable\"`, "requirements", "当前时间", "2026-12-31", "web.fetch",
+		"不要停在摘要", "不是提示词", "回读核验", "filesystem.read", "不表示目标达成",
+	} {
+		if !strings.Contains(planRequest, want) {
+			t.Fatalf("planning prompt missing %q: %s", want, planRequest)
+		}
+	}
+
+	taskObj.Plan = planned.Plan
+	state := &task.DeliverableState{
+		Path: "报告.md", Exists: true, Bytes: 64,
+		Content: "# 近10年人口变动分析报告\n{{填}}\n写入规则：请根据检索结果补全。", Placeholders: []string{"{{", "}}", "写入规则："},
+	}
+	continued, err := p.Continue(context.Background(), task.ContinueRequest{
+		Task: taskObj,
+		Steps: []types.TaskStep{{
+			Title: "检索统计公报", ToolName: "web.search", Status: types.StepCompleted,
+			Output: map[string]any{"output": "搜索成功：1 条结果。\n链接：https://www.stats.gov.cn/example.html"},
+		}},
+		DeliverableState: state, Round: 1, MaxRounds: 6,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if continued.Plan == nil || len(continued.Plan.Steps) != 2 ||
+		continued.Plan.Steps[0].Tool != "web.fetch" || continued.Plan.Steps[1].Tool != "filesystem.read" ||
+		!strings.Contains(continued.DirectResponse, "占位模板") {
+		t.Fatalf("continuation outcome unexpected: %+v", continued)
+	}
+	mu.Lock()
+	continueRequest := string(requests[1])
+	mu.Unlock()
+	for _, want := range []string{
+		"续规划器", "交付物实际内容", "{{填}}", "写入规则：请根据检索结果补全", "placeholder_markers",
+		"https://www.stats.gov.cn/example.html", "不要停在摘要", "web.fetch", "当前时间", "2026-12-31",
+	} {
+		if !strings.Contains(continueRequest, want) {
+			t.Fatalf("continuation prompt missing %q: %s", want, continueRequest)
+		}
+	}
+
+	final, err := p.Finalize(context.Background(), task.FinalizeRequest{
+		Task: taskObj, Steps: []types.TaskStep{{
+			Title: "检索统计公报", ToolName: "web.search", Status: types.StepCompleted,
+			Output: map[string]any{"output": "搜索成功：1 条结果。"},
+		}},
+		DeliverableState: state, ContinuationReason: "实际文件仍有 {{填}}，未完成",
+	})
+	if err != nil || final == "" {
+		t.Fatalf("finalize = %q err=%v", final, err)
+	}
+	mu.Lock()
+	finalizeRequest := string(requests[2])
+	mu.Unlock()
+	for _, want := range []string{
+		"结果整理器", "交付物契约", "交付物实际内容", "{{填}}", "实际文件仍有", "任务尚未完成",
+		"不得凭", "2026-12-31",
+	} {
+		if !strings.Contains(finalizeRequest, want) {
+			t.Fatalf("finalize prompt missing %q: %s", want, finalizeRequest)
+		}
+	}
+}
+
+func TestContinueRejectsAmbiguousCompletionResponses(t *testing.T) {
+	f := newFixture(t)
+	var mu sync.Mutex
+	call := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		call++
+		attempt := call
+		mu.Unlock()
+		content := `{}`
+		if attempt == 2 {
+			// "Not done" without any next action is also not a usable
+			// continuation verdict (it used to silently finalize).
+			content = `{"done":false,"reason":"还没写完","steps":[]}`
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id": "cmpl-invalid-continuation", "object": "chat.completion", "model": "test-model",
+			"choices": []any{map[string]any{
+				"index": 0, "message": map[string]any{"role": "assistant", "content": content}, "finish_reason": "stop",
+			}},
+		})
+	}))
+	defer server.Close()
+	if _, err := f.models.Save(types.ModelConfigInput{
+		Name: "test", Provider: "openai-compatible", BaseURL: server.URL + "/v1", Model: "test-model",
+		APIKey: "sk-planner-test", IsDefault: true, Temperature: 0.1, MaxTokens: 512,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p := New(f.models, f.mem, f.reg, "Hi", filepath.Join(t.TempDir(), "workspaces"))
+	taskObj := &types.Task{
+		ID: "task-invalid-continuation", Title: "写报告", Description: "写报告",
+		Plan: &types.Plan{Goal: "写报告", Deliverable: &types.Deliverable{Path: "report.md", Requirements: []string{"完整"}}},
+	}
+	_, err := p.Continue(context.Background(), task.ContinueRequest{
+		Task: taskObj, Round: 1, MaxRounds: 6,
+		DeliverableState: &task.DeliverableState{Path: "report.md", Exists: false},
+	})
+	if err == nil || !strings.Contains(err.Error(), "续规划输出无效") {
+		t.Fatalf("ambiguous continuation responses must be rejected, got %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if call != 2 {
+		t.Fatalf("expected one retry after invalid continuation output, got %d calls", call)
 	}
 }
