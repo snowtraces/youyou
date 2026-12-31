@@ -42,19 +42,24 @@ pwsh -ExecutionPolicy Bypass -File .\scripts\build-release.ps1 -Version 0.1.0
 
 1. `scripts/test.ps1`：全部 Go 包测试、Bus 独立测试、前端 `tsc --noEmit` 与生产构建；
 2. `go vet ./internal/... ./pkg/...` 与全部跟踪 Go 文件的 `gofmt -l`；
-3. `scripts/build.ps1`：Wails 3 生产标签构建、绑定与版本资源生成，产出 `bin\YOUYOU.exe`；
+3. `scripts/build.ps1`：Wails 3 生产标签构建（含 `-H windowsgui`）、绑定与版本资源生成，产出 `bin\YOUYOU.exe`；
 4. 复制到忽略目录 `dist\youyou-v0.1.0-windows-amd64.exe`，不改动 `bin\YOUYOU.exe`；
-5. 运行产物 `version`，检查输出、Windows `FileVersion`/`ProductVersion` 与 `0.1.0` 一致，
-   最后打印文件大小与 SHA-256。
+5. 在 PowerShell 管道中运行产物 `version`，检查输出、Windows `FileVersion`/`ProductVersion`
+   与 `0.1.0` 一致，读取 PE 头确认 `Subsystem=2`（GUI），最后打印文件大小与 SHA-256。
 
-> 与 copywhere 的差异：呦呦的同一个 exe 还承载 `agent`/`backup`/`restore`/`integrity` 等 CLI
-> 模式，因此 Windows 构建保持 Console 子系统，桌面模式在 `internal/cli` 中释放或脱离控制台
-> （见 ADR-0003）。不要改成 `-H windowsgui`，否则会破坏命令行同步输出与退出码。
+> **GUI 子系统与 CLI：** Windows 发布版必须保持 GUI 子系统（`-H windowsgui`，PE `Subsystem=2`），
+> 避免 Explorer 双击时先创建控制台而造成黑窗闪现（见 [ADR-0004](ADR/0004-gui-subsystem-release.md)）。
+> 同一个 exe 的 `agent`/`backup`/`restore`/`integrity`/`help`/`version` 仍可用：CLI 会在管道或
+> 重定向时沿用继承句柄，交互终端下会 `AttachConsole` 到父控制台。PowerShell 脚本取输出请用
+> 管道（例如 `YOUYOU.exe version | Out-String`、`YOUYOU.exe integrity | Out-File result.txt`），
+> 不要依赖 GUI 子系统进程在任意 Shell 中被裸调用同步等待；必要时用 `Start-Process -Wait`。
+> `DEV=true` 的开发构建保持 Console 子系统，便于看日志。
 
 主要产物：
 
 - 文件名：`youyou-vX.Y.Z-windows-amd64.exe`（当前为 `youyou-v0.1.0-windows-amd64.exe`）
 - 目录：`dist/`（已 `.gitignore`；只作为 GitHub Release 附件，**不提交进仓库**）
+- 子系统：Windows GUI（双击不创建控制台；脚本按上面的管道方式调用 CLI）
 - 环境：Windows 10/11 x64，需 WebView2 Runtime；发布包未签名，首次运行可能触发 SmartScreen
 
 ## 4. 写入 Release 说明
@@ -122,14 +127,14 @@ Release 附件只保留一个 exe；SHA-256 与大小写在 Release 说明里，
 gh release view v0.1.0
 gh release download v0.1.0 --pattern "youyou-v0.1.0-windows-amd64.exe" --dir .\dist\verify
 Get-FileHash .\dist\verify\youyou-v0.1.0-windows-amd64.exe -Algorithm SHA256
-.\dist\verify\youyou-v0.1.0-windows-amd64.exe version
+.\dist\verify\youyou-v0.1.0-windows-amd64.exe version | Out-String
 ```
 
 确认：
 
 - Release 为已发布状态（非草稿/预发布），tag 指向版本提交；
 - 附件名、字节数、SHA-256 与 `release-notes.md` 一致；
-- 下载后的 exe `version` 输出 `呦呦 YOUYOU 0.1.0`，Windows 文件属性版本为 `0.1.0`；
+- 下载后的 exe `version | Out-String` 输出 `呦呦 YOUYOU 0.1.0`，Windows 文件属性版本为 `0.1.0`；
 - 在干净 Windows 10/11 x64 环境双击能打开桌面（未签名提示需说明），并做一次基本任务冒烟。
 
 ## 快速检查清单
@@ -137,7 +142,7 @@ Get-FileHash .\dist\verify\youyou-v0.1.0-windows-amd64.exe -Algorithm SHA256
 - [ ] 版本号在所有位置一致，README/API/路线图/验证记录无旧版本残留；
 - [ ] CHANGELOG 与 `release-notes.md` 定稿，日期与用户可见影响准确；
 - [ ] `scripts/build-release.ps1 -Version 0.1.0` 通过，test/vet/gofmt 全部通过；
-- [ ] `dist\youyou-v0.1.0-windows-amd64.exe` 的 CLI 与 Windows 资源版本正确，大小/SHA-256 已记录；
+- [ ] `dist\youyou-v0.1.0-windows-amd64.exe` 为 GUI 子系统，CLI 与 Windows 资源版本正确，大小/SHA-256 已记录；
 - [ ] 发布提交已推送，带签名标签 `v0.1.0` 已推送；
 - [ ] CI 通过，GitHub Release 已发布且唯一附件可下载；
 - [ ] 下载产物与发布说明的哈希一致，基本桌面冒烟完成。

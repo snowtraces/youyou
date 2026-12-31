@@ -95,6 +95,18 @@ if ($fileVersion -notmatch $expectedVersionPattern -or $productVersion -notmatch
     throw "Windows version resource mismatch: FileVersion=$fileVersion ProductVersion=$productVersion"
 }
 
+# A Console-subsystem executable makes Explorer create a console before main()
+# can detach it, which shows up as a black-window flash on desktop launch.
+$bytes = [System.IO.File]::ReadAllBytes($artifact)
+$peOffset = [BitConverter]::ToInt32($bytes, 0x3c)
+if ([System.Text.Encoding]::ASCII.GetString($bytes, $peOffset, 4) -ne "PE`0`0") {
+    throw "release artifact has no valid PE header"
+}
+$subsystem = [BitConverter]::ToUInt16($bytes, $peOffset + 24 + 68)
+if ($subsystem -ne 2) {
+    throw "release artifact must use the GUI subsystem (2), got $subsystem (3 = Console can flash a console window)"
+}
+
 $sha256 = (Get-FileHash -LiteralPath $artifact -Algorithm SHA256).Hash.ToUpperInvariant()
 Write-Host "Artifact: dist\$artifactName"
 Write-Host "Size: $($item.Length) bytes"
@@ -102,4 +114,5 @@ Write-Host "SHA-256: $sha256"
 Write-Host "CLI version: $versionOutput"
 Write-Host "Windows FileVersion: $fileVersion"
 Write-Host "Windows ProductVersion: $productVersion"
+Write-Host "PE subsystem: $subsystem (GUI)"
 Write-Host "Release build passed." -ForegroundColor Green

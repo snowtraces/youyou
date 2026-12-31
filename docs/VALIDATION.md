@@ -30,13 +30,17 @@
 
 2026-12-31 在本机执行 `scripts/build.ps1` 与 `scripts/build-release.ps1 -Version 0.1.0` 均通过。
 发布脚本先运行完整测试、`go vet` 与 `gofmt` 检查，再由 Wails 生成绑定、前端与 Windows 版本资源，
-得到单个可执行文件 `dist\youyou-v0.1.0-windows-amd64.exe`：
+得到单个 GUI 子系统可执行文件 `dist\youyou-v0.1.0-windows-amd64.exe`：
 
-- 大小：`22,232,576 B`
-- SHA-256：`982CEE1E500ABADF8AD6D1FD67DF0CDCC659A87A02B612D60FBACA11612458EE`
+- 大小：`22,233,088 B`（约 `21.20 MiB`）
+- SHA-256：`42C8DE4874889B7A7243B95168A26F8B48F01D42C1FCA5781C30246F3750BB03`
 - CLI `version`：`呦呦 YOUYOU 0.1.0`
 - Windows 文件资源：`FileVersion=0.1.0`、`ProductVersion=0.1.0`
-- 构建参数包含 `-tags production -trimpath`，并通过 `-X github.com/snowtraces/youyou/internal/app.Version=0.1.0` 注入版本
+- PE 子系统：`Subsystem=2`（GUI，Explorer 双击不会先创建控制台窗口）
+- 构建参数包含 `-tags production -trimpath -H windowsgui`，并通过 `-X github.com/snowtraces/youyou/internal/app.Version=0.1.0` 注入版本
+
+对同一 GUI 子系统产物做管道 CLI 复核：`version` 退出码 0、`help` 退出码 0、未知子命令退出码 2；
+在隔离 `YOUYOU_DATA_DIR` 下运行 `integrity` 与 `backup` 均退出码 0，且生成了可恢复备份。
 
 Windows 发布物未签名，因此“构建成功”不等于已通过代码签名或安装器验证。
 

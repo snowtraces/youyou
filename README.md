@@ -52,7 +52,8 @@
 从 [GitHub Releases](https://github.com/snowtraces/youyou/releases/latest) 下载
 `youyou-v0.1.0-windows-amd64.exe`，可重命名为 `YOUYOU.exe`，然后双击运行。发布包未做
 代码签名，Windows SmartScreen 可能提示“无法识别的应用”，请先核对发布页的 SHA-256；
-发布页也提供版本说明与校验值。
+发布页也提供版本说明与校验值。发布版使用 GUI 子系统，双击不会弹出控制台窗口；脚本调用
+`version`、`backup` 等 CLI 子命令时请用管道捕获输出（例如 `YOUYOU.exe version | Out-String`）。
 
 ### 从源码构建
 

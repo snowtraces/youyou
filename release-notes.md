@@ -42,6 +42,9 @@
 - 未配置模型时仍可使用 README 列出的确定性本地指令。
 - 发布包**未做代码签名**，Windows SmartScreen 可能提示“无法识别的应用”；请先核对下方
   SHA-256 再运行。
+- 发布版使用 Windows GUI 子系统，Explorer 双击不会先弹出控制台窗口。脚本调用 `version`、
+  `backup`、`integrity` 等子命令时请通过 PowerShell 管道捕获输出，例如
+  `YOUYOU.exe version | Out-String`；不要在脚本里依赖裸调用同步等待。
 
 ## 系统要求与已知边界
 
@@ -55,8 +58,8 @@
 
 ## 发布产物
 
-- `youyou-v0.1.0-windows-amd64.exe`，大小 **22,232,576 B（约 21.20 MiB）**
-- SHA-256：`982CEE1E500ABADF8AD6D1FD67DF0CDCC659A87A02B612D60FBACA11612458EE`
+- `youyou-v0.1.0-windows-amd64.exe`，大小 **22,233,088 B（约 21.20 MiB）**
+- SHA-256：`42C8DE4874889B7A7243B95168A26F8B48F01D42C1FCA5781C30246F3750BB03`
 
 产物为单个可执行文件，已嵌入桌面与 CLI 所需代码和前端资源；无需安装其他 exe。WebView2
 Runtime 由系统提供，SenseVoice 模型/运行库仅在用户触发语音准备时按需下载。

@@ -116,7 +116,7 @@ flowchart TB
 - SQLite：统一存储。
 - 外部 Agent：Codex、DSH 仍以独立子进程方式运行。
 
-单 exe 的 CLI 模式由 `internal/cli` 解析。Windows 构建使用 Console 子系统，保证 `help`/`backup`/`restore`/`integrity`/`agent` 在 cmd/PowerShell 中同步执行并返回正确退出码；桌面模式若共享父控制台则启动 `DETACHED_PROCESS` 子进程并立即返回，若由 Explorer 独占新建控制台则 `FreeConsole` 后在本进程运行 Wails。不要一开始就把 Worker 拆成多个微服务，模块边界清晰即可。
+单 exe 的 CLI 模式由 `internal/cli` 解析。0.1.0 的 Windows 发布构建使用 GUI 子系统，避免 Explorer 双击时先创建控制台导致黑窗闪现（见 [ADR-0004](ADR/0004-gui-subsystem-release.md)）；CLI 模式优先使用继承的管道/文件句柄，交互调用时再 `AttachConsole` 到父终端。PowerShell 脚本请通过管道或捕获获取输出，例如 `.\YOUYOU.exe version | Out-String`；开发构建仍使用 Console 子系统便于看日志。不要一开始就把 Worker 拆成多个微服务，模块边界清晰即可。
 
 ### 2.2 进程关系
 
