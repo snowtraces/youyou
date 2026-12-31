@@ -60,6 +60,14 @@ export function GetConversation(id: string): $CancellablePromise<types$0.Convers
     return $Call.ByID(3215957481, id);
 }
 
+/**
+ * GetMemoryForest returns the hierarchical memory tree (profile card, topic
+ * cards, fact leaves) plus legacy flat task/session records.
+ */
+export function GetMemoryForest(): $CancellablePromise<types$0.MemoryForest | null> {
+    return $Call.ByID(936939952);
+}
+
 export function GetSettings(): $CancellablePromise<types$0.AppSettings> {
     return $Call.ByID(1906444911);
 }
@@ -149,6 +157,13 @@ export function PrepareVoice(): $CancellablePromise<boolean> {
 }
 
 /**
+ * RebuildMemoryNode clears a manual lock and schedules a fresh summary roll-up.
+ */
+export function RebuildMemoryNode(nodeID: string): $CancellablePromise<void> {
+    return $Call.ByID(615625806, nodeID);
+}
+
+/**
  * ResetConversationWorkspace returns a conversation to its managed default
  * folder: <workspace root>/<conversation id>.
  */
@@ -222,6 +237,13 @@ export function UpdateConversation(id: string, title: string, pinned: boolean): 
 
 export function UpdateMemory(input: types$0.MemoryInput): $CancellablePromise<types$0.Memory | null> {
     return $Call.ByID(361807520, input);
+}
+
+/**
+ * UpdateMemoryNode archives/unarchives or pins/unpins a derived summary card.
+ */
+export function UpdateMemoryNode(nodeID: string, status: string, pinned: boolean): $CancellablePromise<types$0.MemoryNode | null> {
+    return $Call.ByID(2897894796, nodeID, status, pinned);
 }
 
 export function VoiceStatus(): $CancellablePromise<voice$0.Status> {

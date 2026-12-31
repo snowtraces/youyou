@@ -62,6 +62,7 @@ type Core struct {
 	Registry      *tool.Registry
 	Settings      *settings.Service
 	Memory        *memory.Service
+	MemoryAuto    *memory.Consolidator
 	Models        *modelconfig.Service
 	Credentials   credential.Store
 	Voice         *voice.Manager
@@ -194,11 +195,19 @@ func New(cfg Config) (*Core, error) {
 	}
 
 	memorySvc := memory.NewService(store, bus)
-	if err := register(toolrecords.NewMemoryList(memorySvc)); err != nil {
+	if err := register(toolrecords.NewMemoryList(memorySvc), toolrecords.NewMemoryRead(memorySvc)); err != nil {
 		return cleanup(err)
 	}
 	modelsSvc := modelconfig.NewService(store, cfg.Credentials)
 	projectID := filepath.Base(cfg.WorkspaceRoot)
+	memorySvc.ConfigureScopes(projectID, cfg.WorkspaceRoot)
+	memoryAuto := memory.NewConsolidator(store, memorySvc, modelsSvc, logger, func() bool {
+		current, err := settingsSvc.Get()
+		if err != nil {
+			return false
+		}
+		return current.MemoryAutoConsolidate == nil || *current.MemoryAutoConsolidate
+	})
 	plannerSvc := planner.New(modelsSvc, memorySvc, registry, projectID, cfg.WorkspaceRoot)
 
 	engineCfg := task.DefaultConfig()
@@ -242,6 +251,9 @@ func New(cfg Config) (*Core, error) {
 		if _, err := notificationSvc.Create(title, body, kind, t.ID); err != nil {
 			logger.Warn("create terminal notification failed", "task_id", t.ID, "error", err)
 		}
+		if err := memoryAuto.QueueTask(t); err != nil {
+			logger.Warn("queue proactive memory extraction failed", "task_id", t.ID, "error", err)
+		}
 	})
 
 	voiceCfg := voice.Config{
@@ -259,7 +271,7 @@ func New(cfg Config) (*Core, error) {
 
 	core := &Core{
 		Cfg: cfg, Logger: logger, Store: store, Bus: bus, Security: sec, Registry: registry,
-		Settings: settingsSvc, Memory: memorySvc, Models: modelsSvc, Credentials: cfg.Credentials,
+		Settings: settingsSvc, Memory: memorySvc, MemoryAuto: memoryAuto, Models: modelsSvc, Credentials: cfg.Credentials,
 		Voice: voiceMgr, Planner: plannerSvc, Engine: engine, Chat: chatSvc,
 		Notifications: notificationSvc, MCP: mcpManager, startedAt: types.NowMS(),
 	}
@@ -287,9 +299,15 @@ func (c *Core) Start(ctx context.Context) error {
 	if err := c.Engine.Start(ctx); err != nil {
 		return err
 	}
+	if c.MemoryAuto != nil {
+		c.MemoryAuto.Start(ctx)
+	}
 	if err := c.Scheduler.Start(ctx); err != nil {
 		stopCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
+		if c.MemoryAuto != nil {
+			c.MemoryAuto.Stop(stopCtx)
+		}
 		_ = c.Engine.Stop(stopCtx)
 		return err
 	}
@@ -312,6 +330,9 @@ func (c *Core) Stop(ctx context.Context) error {
 	}
 	c.voiceCancelMu.Unlock()
 	var errs []error
+	if c.MemoryAuto != nil {
+		c.MemoryAuto.Stop(ctx)
+	}
 	if c.Scheduler != nil {
 		if err := c.Scheduler.Stop(ctx); err != nil {
 			errs = append(errs, err)
@@ -352,6 +373,9 @@ func (c *Core) UpdateSettings(input types.AppSettings) (types.AppSettings, error
 	if err != nil {
 		_ = c.Voice.UpdateConfig(oldVoice)
 		return types.AppSettings{}, err
+	}
+	if c.MemoryAuto != nil {
+		c.MemoryAuto.Wake()
 	}
 	return updated, nil
 }

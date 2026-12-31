@@ -100,9 +100,28 @@ import 生成的方法，不直接访问 SQLite 或 Go 内部包。
 |---|---|
 | `ListMemories(filter)` | `{query?, memory_type?, scope_id?, status?, limit?}`；默认仅 active 且未过期；`status:"all"` 包含归档/过期 |
 | `CreateMemory(input)` / `UpdateMemory(input)` / `DeleteMemory(id)` | 记忆 CRUD；创建必须带 `source_type`，来源与创建时间不可为空 |
+| `GetMemoryForest()` | 返回分层记忆树（作用域画像 L3、主题卡 L2、原子事实 L1）与旧版平铺的 `task/session` 记录 |
+| `UpdateMemoryNode(nodeID, status, pinned)` | 归档/恢复主题或画像卡、锁定/解锁摘要（锁定后自动汇总不覆盖；删除/更正其下事实会强制失效） |
+| `RebuildMemoryNode(nodeID)` | 清空目标卡片（含根画像）摘要并立即排队重建 |
 
-记忆类型：`user/project/task/session/experience`。`importance` 为 0–5。长期记忆写入
-`memories` 与 FTS5 索引；Agent 注入时最多 6 条、2400 字符，并只注入用户级以及匹配当前项目的项目级记忆。
+记忆类型：`user/project/task/session/experience`。`importance` 为 0–5。长期事实叶写入
+`memories` 与 FTS5 索引，额外带 `topic_key`（固定主题）与 `subject_key`（归并线索）。补丁
+`0004_memory_tree.sql` 新增 `memory_nodes`（L2/L3 派生摘要卡）、`memory_batches`（自动沉淀批次/水位线）、
+`memory_candidates`（自动决策审计）、`memory_sources`（多来源证据）与 `memory_revisions`（旧版本）；
+删除事实会级联清理其来源与修订并立即使相关摘要失效重建。
+
+自动沉淀默认开启（`AppSettings.memory_auto_consolidate`，缺省为 true；`nil` 兼容旧设置视为开启）。
+用户发起的 `chat`/`conversation` 任务终态后按会话入队（静默 120 秒且无活跃任务才执行，`schedule:*`
+任务与系统简报不参与），后台用默认模型抽取候选并经证据校验、敏感信息过滤、自动写入规则与同作用域
+归并；只有用户明示且 high/long_term/importance≥3 的 `user`/`project`，或已验证成功任务且 high 的
+`experience` 会自动入库，推断/低置信/临时内容只记审计原因、不写入事实。事实变化会标记主题卡与
+画像卡 `dirty`，按作用域去抖重建（手动重建即时生效）；摘要仅可压缩 active 事实并校验 `fact_ids` /
+`topic_keys` 覆盖，失败保持 dirty 不注入旧摘要。
+
+召回改为分层渐进披露：规划器只注入干净的作用域画像（L3）与最多两张按关键词命中的主题摘要（L2），
+常规预算 ≤1200 字符、硬上限沿用 2400；不默认平铺 L1 事实。模型可用只读 `memory.read(node_id)`
+下钻主题下的 active 事实（最多 8 条 / ≤1200 字符），仅限用户与当前项目作用域；dirty/归档的节点不会注入。
+没有摘要的新/旧手工记忆仍回退到旧版平铺事实注入。
 
 ### 2.5 定时任务
 
@@ -164,7 +183,8 @@ asr_timeout_seconds, workspace_root（只读，启动时确定）, theme`。
 | `schedule.list` | L0 | 列出内置定时任务、下次执行与提示词 |
 | `schedule.set_enabled` | L1 | 通过 `id` 启停任务 |
 | `schedule.delete` | L2 | 删除内置定时任务 |
-| `memory.list` | L0 | 只读查询持久化记忆；支持 `query, memory_type, scope_id, status, since_hours, limit`，用于每日简报等场景 |
+| `memory.list` | L0 | 只读查询持久化记忆事实；支持 `query, memory_type, scope_id, status, since_hours, limit`，用于每日简报等场景 |
+| `memory.read` | L0 | 只读下钻分层记忆节点；输入 `node_id`（来自注入的画像/主题块），作用域限定为用户级 + 当前项目，返回节点摘要与 active 事实（主题卡最多 8 条 / ≤1200 字符）或主题索引（画像卡）；不能写记忆 |
 | `task.list` | L0 | 只读查询任务；支持 `unfinished_only（默认 true）, since_hours, limit`，返回状态/错误/结果预览 |
 | `web.search` | L1 | 无需 API Key 的公开网页搜索。`engine` 支持 `auto/bing/anysearch/exa/keenable/firecrawl/duckduckgo`；`auto` 顺序为 Bing → AnySearch → Exa MCP → Keenable MCP → Firecrawl → DuckDuckGo，并为每个引擎设置独立时间预算。Bing 低相关时原查询最多尝试 3 次（含首次），再使用保留主题与显式约束的简化候选；引擎失败、无结果或仍不匹配则切换下一个引擎。结果标记为不可信数据，不视为已读取正文 |
 

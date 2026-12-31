@@ -15,7 +15,11 @@ import {
   type HealthStatus,
   type Memory,
   type MemoryFilter,
+  type MemoryForest,
   type MemoryInput,
+  type MemoryNode,
+  type MemoryTree,
+  type MemoryTopic,
   type Message,
   type MessageInput,
   type ModelConfig,
@@ -150,6 +154,7 @@ export class MockBackend implements YouyouClient, YouyouApi {
   private voicePreparing = false;
   private transcribeCount = 0;
   private workspacePickCount = 0;
+  private memoryNodeOverrides = new Map<string, { status: string; pinned: boolean }>();
 
   constructor() {
     this.s = createSeedState();
@@ -1293,10 +1298,14 @@ export class MockBackend implements YouyouClient, YouyouApi {
     const status = (data.status || "active").trim() || "active";
     if (!["active", "archived"].includes(status)) throw new Error("记忆状态必须为 active 或 archived");
     if (data.valid_until && data.valid_until <= now) throw new Error("记忆有效期必须晚于当前时间");
+    const topicKey = data.topic_key?.trim()
+      || (data.memory_type === "user" ? "user.other" : data.memory_type === "experience" ? "project.experience" : data.memory_type === "project" ? "project.other" : "");
     const memory: Memory = {
       id: uid("mem"),
       memory_type: data.memory_type,
       scope_id: data.scope_id?.trim() || "",
+      topic_key: topicKey,
+      subject_key: data.subject_key?.trim() || "",
       title: data.title.trim(),
       content: data.content.trim(),
       source_type: data.source_type.trim(),
@@ -1328,6 +1337,8 @@ export class MockBackend implements YouyouClient, YouyouApi {
     if (data.valid_until && data.valid_until <= Date.now()) throw new Error("记忆有效期必须晚于当前时间");
     memory.memory_type = data.memory_type;
     memory.scope_id = data.scope_id?.trim() ?? memory.scope_id;
+    memory.topic_key = data.topic_key?.trim() || memory.topic_key || (memory.memory_type === "user" ? "user.other" : "project.other");
+    memory.subject_key = data.subject_key?.trim() || memory.subject_key || "";
     memory.title = data.title.trim();
     memory.content = data.content.trim();
     memory.source_type = data.source_type.trim();
@@ -1346,6 +1357,82 @@ export class MockBackend implements YouyouClient, YouyouApi {
     if (!memory) throw new Error("记忆不存在或已被删除");
     this.s.memories = this.s.memories.filter((item) => item.id !== id);
     this.publish("memory.deleted", { memory: clone(memory) }, "", "");
+  }
+
+  async GetMemoryForest(): Promise<MemoryForest> {
+    await delay(110);
+    const now = Date.now();
+    const groups = new Map<string, { scopeType: "user" | "project"; scopeId: string; memories: Memory[] }>();
+    const other: Memory[] = [];
+    for (const memory of this.s.memories) {
+      if (memory.memory_type === "user") {
+        const key = "user:";
+        const group = groups.get(key) ?? { scopeType: "user" as const, scopeId: "", memories: [] };
+        group.memories.push(memory);
+        groups.set(key, group);
+      } else if (memory.memory_type === "project" || memory.memory_type === "experience") {
+        const scopeId = memory.scope_id ?? "";
+        const key = `project:${scopeId}`;
+        const group = groups.get(key) ?? { scopeType: "project" as const, scopeId, memories: [] };
+        group.memories.push(memory);
+        groups.set(key, group);
+      } else {
+        other.push(memory);
+      }
+    }
+    const treeTitle = (type: string, id: string) => type === "user" ? "用户画像" : id ? `项目画像 · ${id}` : "全局项目记忆";
+    const trees: MemoryTree[] = [];
+    for (const group of groups.values()) {
+      const topicsMap = new Map<string, Memory[]>();
+      for (const memory of group.memories) {
+        const topicKey = memory.topic_key || (group.scopeType === "user" ? "user.other" : "project.other");
+        topicsMap.set(topicKey, [...(topicsMap.get(topicKey) ?? []), memory]);
+      }
+      const topics: MemoryTopic[] = [];
+      let latest = 0;
+      for (const [topicKey, facts] of topicsMap.entries()) {
+        const nodeId = `mock-node-topic-${group.scopeType}-${group.scopeId || "global"}-${topicKey}`;
+        const override = this.memoryNodeOverrides.get(nodeId);
+        const title = topicKey.split(".").slice(1).join(".") || topicKey;
+        const updated = Math.max(...facts.map((item) => item.updated_at), 0);
+        latest = Math.max(latest, updated);
+        topics.push({
+          node: {
+            id: nodeId, scope_type: group.scopeType, scope_id: group.scopeId, layer: "topic", topic_key: topicKey,
+            title: title === "other" ? "其他信息" : title === "stack" ? "技术栈与架构" : title === "communication" ? "沟通偏好" : title,
+            summary: facts.map((item) => item.title).join("；"),
+            status: override?.status ?? "active", dirty: false, pinned: override?.pinned ?? false,
+            updated_at: updated, created_at: updated,
+          },
+          facts: [...facts].sort((a, b) => b.updated_at - a.updated_at),
+        });
+      }
+      const rootId = `mock-node-root-${group.scopeType}-${group.scopeId || "global"}`;
+      const rootOverride = this.memoryNodeOverrides.get(rootId);
+      const root: MemoryNode = {
+        id: rootId, scope_type: group.scopeType, scope_id: group.scopeId, layer: "root",
+        title: treeTitle(group.scopeType, group.scopeId), summary: topics.map((topic) => topic.node.title).join("、"),
+        status: rootOverride?.status ?? "active", dirty: false, pinned: rootOverride?.pinned ?? false,
+        updated_at: latest || now, created_at: latest || now,
+      };
+      trees.push({ scope_type: group.scopeType, scope_id: group.scopeId, title: treeTitle(group.scopeType, group.scopeId), root, topics });
+    }
+    return { trees, other: clone(other) };
+  }
+
+  async UpdateMemoryNode(nodeID: string, status: string, pinned: boolean): Promise<MemoryNode> {
+    await delay(100);
+    this.memoryNodeOverrides.set(nodeID, { status, pinned });
+    this.publish("memory.tree.updated", { node_id: nodeID, status, pinned }, "", "");
+    return {
+      id: nodeID, scope_type: "", layer: "", title: "", summary: "", status, dirty: false, pinned,
+      updated_at: Date.now(), created_at: Date.now(),
+    };
+  }
+
+  async RebuildMemoryNode(nodeID: string): Promise<void> {
+    await delay(120);
+    this.publish("memory.tree.updated", { node_id: nodeID, rebuilt: true }, "", "");
   }
 
   // ---------------------------------------------------------------------------

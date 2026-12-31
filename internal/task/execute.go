@@ -907,6 +907,8 @@ func fallbackSummary(outputs []types.StepOutput) string {
 }
 
 func (e *Engine) completeTask(taskID, content string, outputs []types.StepOutput) {
+	e.finalizeMu.Lock()
+	defer e.finalizeMu.Unlock()
 	task, err := e.store.GetTask(taskID)
 	if err != nil || task.Status != types.TaskRunning {
 		return
@@ -934,6 +936,8 @@ func (e *Engine) completeTask(taskID, content string, outputs []types.StepOutput
 }
 
 func (e *Engine) failTask(taskID, errorMessage string, from ...types.TaskStatus) {
+	e.finalizeMu.Lock()
+	defer e.finalizeMu.Unlock()
 	if strings.TrimSpace(errorMessage) == "" {
 		errorMessage = "任务执行失败"
 	}
@@ -1006,7 +1010,9 @@ func (e *Engine) WaitForTerminal(ctx context.Context, taskID string, timeout tim
 	ticker := time.NewTicker(25 * time.Millisecond)
 	defer ticker.Stop()
 	for {
+		e.finalizeMu.RLock()
 		task, err := e.store.GetTask(taskID)
+		e.finalizeMu.RUnlock()
 		if err != nil {
 			return nil, err
 		}

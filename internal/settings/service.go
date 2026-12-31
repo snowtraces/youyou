@@ -36,12 +36,14 @@ func NewService(store *storage.Store, sec *security.Service, workspaceRoot strin
 }
 
 func (s *Service) Defaults() types.AppSettings {
+	memoryAuto := true
 	return types.AppSettings{
 		// L2 covers ordinary local writes/builds within the user's workspace.
 		// L3/L4 (delete/install/deploy/external send) still require explicit
 		// approval; AutoApproveL2 can be disabled in Settings to review every L2.
 		AllowedDirectories: []string{}, AutoApproveL2: true, MaxConcurrentTasks: 2, MaxTaskSteps: 20,
 		ASRProvider: "sensevoice", ASRTimeoutSeconds: 120, WorkspaceRoot: s.workspaceRoot, Theme: "dark",
+		MemoryAutoConsolidate: &memoryAuto,
 	}
 }
 
@@ -56,6 +58,11 @@ func (s *Service) Get() (types.AppSettings, error) {
 		return settings, nil
 	}
 	settings = stored.AppSettings
+	if settings.MemoryAutoConsolidate == nil {
+		// Legacy settings files predate proactive memory; default to enabled.
+		enabled := true
+		settings.MemoryAutoConsolidate = &enabled
+	}
 	if settings.ASRProvider == "" {
 		settings.ASRProvider = "sensevoice"
 	}
@@ -180,6 +187,13 @@ func validateASR(settings types.AppSettings) error {
 
 func (s *Service) Update(input types.AppSettings) (types.AppSettings, error) {
 	input.AllowedDirectories = append([]string(nil), input.AllowedDirectories...)
+	if input.MemoryAutoConsolidate == nil {
+		existing, err := s.Get()
+		if err != nil {
+			return types.AppSettings{}, err
+		}
+		input.MemoryAutoConsolidate = existing.MemoryAutoConsolidate
+	}
 	directories, err := normalizeDirectories(input.AllowedDirectories)
 	if err != nil {
 		return types.AppSettings{}, err

@@ -12,6 +12,13 @@ export interface AppSettings {
     "asr_timeout_seconds": number;
     "workspace_root": string;
     "theme": string;
+
+    /**
+     * MemoryAutoConsolidate defaults to true when absent. A pointer keeps
+     * legacy stored settings (without the field) distinguishable from an
+     * explicit opt-out.
+     */
+    "memory_auto_consolidate"?: boolean | null;
 }
 
 export interface Approval {
@@ -121,6 +128,8 @@ export interface Memory {
     "id": string;
     "memory_type": MemoryType;
     "scope_id"?: string;
+    "topic_key"?: string;
+    "subject_key"?: string;
     "title": string;
     "content": string;
     "source_type": string;
@@ -142,10 +151,21 @@ export interface MemoryFilter {
     "limit"?: number;
 }
 
+/**
+ * MemoryForest is the full management view: hierarchical trees plus legacy
+ * flat records (task/session types) that do not take part in auto consolidation.
+ */
+export interface MemoryForest {
+    "trees": MemoryTree[] | null;
+    "other": Memory[] | null;
+}
+
 export interface MemoryInput {
     "id"?: string;
     "memory_type": MemoryType;
     "scope_id"?: string;
+    "topic_key"?: string;
+    "subject_key"?: string;
     "title": string;
     "content": string;
     "source_type": string;
@@ -153,6 +173,47 @@ export interface MemoryInput {
     "importance": number;
     "status"?: string;
     "valid_until"?: number;
+}
+
+/**
+ * MemoryNode is a derived summary node in the hierarchical memory tree.
+ * Layer "topic" nodes sit below one "root" profile card per scope.
+ */
+export interface MemoryNode {
+    "id": string;
+    "scope_type": string;
+    "scope_id"?: string;
+    "parent_id"?: string;
+    "layer": string;
+    "topic_key"?: string;
+    "title": string;
+    "summary": string;
+    "status": string;
+    "dirty": boolean;
+    "pinned": boolean;
+    "summary_attempts"?: number;
+    "updated_at": number;
+    "created_at": number;
+}
+
+/**
+ * MemoryTopic groups active fact leaves under one derived topic card.
+ */
+export interface MemoryTopic {
+    "node": MemoryNode;
+    "facts": Memory[] | null;
+}
+
+/**
+ * MemoryTree is one scope's visible tree: root profile card, topic cards and
+ * their fact leaves.
+ */
+export interface MemoryTree {
+    "scope_type": string;
+    "scope_id"?: string;
+    "title": string;
+    "root": MemoryNode;
+    "topics": MemoryTopic[] | null;
 }
 
 export enum MemoryType {

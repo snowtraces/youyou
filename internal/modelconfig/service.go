@@ -78,6 +78,25 @@ func (s *Service) List() ([]types.ModelConfig, error) {
 	return list, nil
 }
 
+// DefaultModel returns the configured default model, falling back to the
+// oldest configuration when none is marked default. Background consumers such
+// as the memory consolidator use the same model the user chose for chat.
+func (s *Service) DefaultModel() (*types.ModelConfig, error) {
+	list, err := s.List()
+	if err != nil {
+		return nil, err
+	}
+	if len(list) == 0 {
+		return nil, ErrNoModel
+	}
+	for i := range list {
+		if list[i].IsDefault {
+			return &list[i], nil
+		}
+	}
+	return &list[0], nil
+}
+
 func (s *Service) Get(id string) (*types.ModelConfig, error) {
 	cfg, err := s.store.GetModelConfig(id)
 	if err != nil {

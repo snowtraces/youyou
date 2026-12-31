@@ -17,6 +17,9 @@
   当前实现状态以 [README](../README.md) 和路线图为准。
 - [技术设计文档（TDD）](TDD.md)：模块划分、任务引擎、存储、安全与扩展设计。它是设计基线，
   部分早期方案（Browser、UI Automation、Android、Provider 路由等）尚未实现。
+- [记忆主动沉淀策略（V1）](memory-consolidation-strategy.md)：默认自动、事后可管理的分层
+  记忆树（事实叶 → 主题卡 → 作用域画像）、候选契约、自动写入与摘要重建、渐进披露召回与验收口径；
+  V1 已实现。
 - [架构决策记录（ADR）](ADR/README.md)：Wails 3 + React、持久化任务运行时、单可执行文件多模式。
 - [API 与事件协议](API.md)：Wails 绑定、任务/审批、Gateway、MCP 与备份恢复。
 - [本地语音](voice.md)：`internal/voice` 的架构、资源校验、隐私边界和已知限制。

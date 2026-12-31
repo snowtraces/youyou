@@ -1,9 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  Archive,
   Brain,
+  Lock,
+  LockOpen,
   Pencil,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   Star,
   Trash2,
@@ -13,35 +17,60 @@ import {
   MEMORY_TYPE_LABELS,
   MemoryType,
   type Memory,
-  type MemoryFilter,
+  type MemoryForest,
   type MemoryInput,
+  type MemoryNode,
+  type MemoryTree,
+  type MemoryTopic,
 } from "../api/types";
 import { Badge, Button, ConfirmDialog, EmptyState, InlineNotice, Modal, SkeletonRows } from "../components/ui";
-import { cx, errorMessage, formatFullTime, formatAgo } from "../lib/format";
+import { cx, errorMessage, formatFullTime } from "../lib/format";
 import { useAppStore } from "../store/AppStore";
 
-const TYPE_FILTERS: Array<{ key: string; label: string }> = [
-  { key: "all", label: "全部" },
-  { key: MemoryType.MemoryUser, label: "用户" },
-  { key: MemoryType.MemoryProject, label: "项目" },
-  { key: MemoryType.MemoryTask, label: "任务" },
-  { key: MemoryType.MemorySession, label: "会话" },
-  { key: MemoryType.MemoryExperience, label: "经验" },
-];
+const TOPICS: Record<string, Array<{ key: string; title: string }>> = {
+  user: [
+    { key: "user.communication", title: "沟通偏好" },
+    { key: "user.workflow", title: "工作方式" },
+    { key: "user.identity", title: "身份背景" },
+    { key: "user.tech", title: "技术偏好" },
+    { key: "user.other", title: "其他用户信息" },
+  ],
+  project: [
+    { key: "project.overview", title: "项目概览" },
+    { key: "project.stack", title: "技术栈与架构" },
+    { key: "project.constraints", title: "约束与规范" },
+    { key: "project.decisions", title: "决策记录" },
+    { key: "project.workflow", title: "协作约定" },
+    { key: "project.experience", title: "经验教训" },
+    { key: "project.other", title: "其他项目信息" },
+  ],
+};
 
-const SOURCE_TYPES = [
-  { value: "user_explicit", label: "用户明确说明" },
-  { value: "conversation", label: "对话" },
-  { value: "task", label: "任务" },
-  { value: "file", label: "文件" },
-  { value: "reflection", label: "反思总结" },
-  { value: "manual", label: "手动录入" },
+const SOURCE_LABELS: Record<string, string> = {
+  auto_extract: "自动沉淀",
+  auto_merge: "自动归并",
+  user_explicit: "用户明确说明",
+  conversation: "对话",
+  task: "任务",
+  manual: "手动录入",
+  file: "文件",
+  reflection: "反思总结",
+};
+
+const SOURCE_OPTIONS = [
+  "user_explicit",
+  "conversation",
+  "task",
+  "file",
+  "reflection",
+  "manual",
 ];
 
 interface MemoryForm {
   title: string;
   content: string;
   memoryType: MemoryType;
+  topicKey: string;
   scopeId: string;
   sourceType: string;
   sourceId: string;
@@ -51,11 +80,27 @@ interface MemoryForm {
 
 type MemoryField = "title" | "content" | "sourceType" | "form";
 
+const EMPTY_FOREST: MemoryForest = { trees: [], other: [] };
+
+function defaultTopicFor(type: MemoryType): string {
+  switch (type) {
+    case MemoryType.MemoryUser:
+      return "user.other";
+    case MemoryType.MemoryExperience:
+      return "project.experience";
+    case MemoryType.MemoryProject:
+      return "project.other";
+    default:
+      return "";
+  }
+}
+
 function emptyForm(): MemoryForm {
   return {
     title: "",
     content: "",
     memoryType: MemoryType.MemoryProject,
+    topicKey: "project.other",
     scopeId: "",
     sourceType: "user_explicit",
     sourceId: "",
@@ -65,10 +110,12 @@ function emptyForm(): MemoryForm {
 }
 
 function formFromMemory(memory: Memory): MemoryForm {
+  const type = memory.memory_type;
   return {
     title: memory.title,
     content: memory.content,
-    memoryType: memory.memory_type,
+    memoryType: type,
+    topicKey: memory.topic_key ?? defaultTopicFor(type),
     scopeId: memory.scope_id ?? "",
     sourceType: memory.source_type,
     sourceId: memory.source_id ?? "",
@@ -77,13 +124,32 @@ function formFromMemory(memory: Memory): MemoryForm {
   };
 }
 
+function scopeKey(tree: MemoryTree): string {
+  return `${tree.scope_type}:${tree.scope_id ?? ""}`;
+}
+
+function topicOptions(type: MemoryType): Array<{ key: string; title: string }> {
+  if (type === MemoryType.MemoryUser) return TOPICS.user;
+  if (type === MemoryType.MemoryProject || type === MemoryType.MemoryExperience) return TOPICS.project;
+  return [];
+}
+
+function treeMatches(tree: MemoryTree, query: string): boolean {
+  if (!query) return true;
+  const needle = query.toLowerCase();
+  const parts: string[] = [tree.title, tree.root.title, tree.root.summary, tree.root.topic_key ?? ""];
+  for (const topic of tree.topics ?? []) {
+    parts.push(topic.node.title, topic.node.summary, topic.node.topic_key ?? "");
+    for (const fact of topic.facts ?? []) parts.push(fact.title, fact.content, fact.source_type, fact.subject_key ?? "");
+  }
+  return parts.some((part) => (part ?? "").toLowerCase().includes(needle));
+}
+
 export function MemoriesPage() {
-  const { api, snapshot, refreshDashboard, toast } = useAppStore();
+  const { api, refreshDashboard, toast } = useAppStore();
+  const [forest, setForest] = useState<MemoryForest>(EMPTY_FOREST);
   const [query, setQuery] = useState("");
-  const [debouncedQuery, setDebouncedQuery] = useState("");
-  const [typeFilter, setTypeFilter] = useState("all");
   const [scopeFilter, setScopeFilter] = useState("all");
-  const [items, setItems] = useState<Memory[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
@@ -94,67 +160,101 @@ export function MemoriesPage() {
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Memory | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
+  const [nodeBusy, setNodeBusy] = useState<string | null>(null);
   const requestRef = useRef(0);
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => setDebouncedQuery(query), 240);
-    return () => window.clearTimeout(timer);
-  }, [query]);
-
-  const scopeOptions = useMemo(() => {
-    const values = new Set<string>();
-    for (const memory of [...(snapshot?.memories ?? []), ...items]) {
-      if (memory.scope_id) values.add(memory.scope_id);
-    }
-    return [...values].sort((a, b) => a.localeCompare(b, "zh-CN"));
-  }, [snapshot?.memories, items]);
-
-  useEffect(() => {
-    // Preserve an explicit scope filter if a refresh created a new scope.
-    if (scopeFilter !== "all" && scopeOptions.length > 0 && !scopeOptions.includes(scopeFilter)) {
-      setScopeFilter("all");
-    }
-  }, [scopeFilter, scopeOptions]);
 
   useEffect(() => {
     const request = ++requestRef.current;
     setLoading(true);
     setError(null);
-    setItems([]);
-    const filter: MemoryFilter = {
-      query: debouncedQuery.trim() || undefined,
-      memory_type: typeFilter === "all" ? undefined : (typeFilter as MemoryType),
-      scope_id: scopeFilter === "all" ? undefined : scopeFilter,
-      status: "all",
-      limit: 100,
-    };
     api
-      .ListMemories(filter)
+      .GetMemoryForest()
       .then((result) => {
         if (request !== requestRef.current) return;
-        setItems(result ?? []);
+        setForest(result ?? EMPTY_FOREST);
       })
       .catch((caught) => {
         if (request !== requestRef.current) return;
-        setItems([]);
+        setForest(EMPTY_FOREST);
         setError(errorMessage(caught));
       })
       .finally(() => {
         if (request === requestRef.current) setLoading(false);
       });
-  }, [api, debouncedQuery, typeFilter, scopeFilter, reloadKey]);
+  }, [api, reloadKey]);
+
+  // Auto refresh when background consolidation creates/updates memory nodes.
+  useEffect(() => {
+    let timer: number | null = null;
+    const off = api.subscribe((event) => {
+      if (!event.type?.startsWith("memory.")) return;
+      if (timer != null) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        timer = null;
+        setReloadKey((value) => value + 1);
+      }, 400);
+    });
+    return () => {
+      off();
+      if (timer != null) window.clearTimeout(timer);
+    };
+  }, [api]);
+
+  const trees = forest.trees ?? [];
+  const other = forest.other ?? [];
+
+  const scopeOptions = useMemo(
+    () => trees.map((tree) => ({ key: scopeKey(tree), label: tree.title })),
+    [trees],
+  );
+
+  useEffect(() => {
+    if (scopeFilter !== "all" && scopeOptions.length > 0 && !scopeOptions.some((item) => item.key === scopeFilter)) {
+      setScopeFilter("all");
+    }
+  }, [scopeFilter, scopeOptions]);
+
+  const visibleTrees = useMemo(() => {
+    const needle = query.trim();
+    return trees.filter((tree) => {
+      if (scopeFilter !== "all" && scopeKey(tree) !== scopeFilter) return false;
+      return treeMatches(tree, needle);
+    });
+  }, [trees, scopeFilter, query]);
+
+  const visibleOther = useMemo(() => {
+    if (scopeFilter !== "all" && !scopeFilter.startsWith("legacy:")) return [];
+    const needle = query.trim().toLowerCase();
+    return other.filter((item) => !needle || `${item.title} ${item.content}`.toLowerCase().includes(needle));
+  }, [other, query, scopeFilter]);
+
+  const factCount = useMemo(() => {
+    let total = 0;
+    for (const tree of visibleTrees) for (const topic of tree.topics ?? []) total += (topic.facts ?? []).length;
+    return total;
+  }, [visibleTrees]);
 
   const knownSourceTypes = useMemo(() => {
-    const known = [...SOURCE_TYPES];
-    if (!known.some((item) => item.value === form.sourceType)) {
-      known.push({ value: form.sourceType, label: form.sourceType });
-    }
+    const known = [...SOURCE_OPTIONS];
+    if (form.sourceType && !known.includes(form.sourceType)) known.push(form.sourceType);
     return known;
   }, [form.sourceType]);
+
+  const topicsForForm = useMemo(() => topicOptions(form.memoryType), [form.memoryType]);
 
   const updateForm = <K extends keyof MemoryForm>(key: K, value: MemoryForm[K]) => {
     setForm((prev) => ({ ...prev, [key]: value }));
     setFieldErrors((prev) => ({ ...prev, [key]: undefined, form: undefined }));
+  };
+
+  const setMemoryType = (type: MemoryType) => {
+    setForm((prev) => ({
+      ...prev,
+      memoryType: type,
+      topicKey: defaultTopicFor(type),
+      scopeId: type === MemoryType.MemoryUser ? "" : prev.scopeId,
+    }));
+    setFieldErrors((prev) => ({ ...prev, form: undefined }));
   };
 
   const openCreate = () => {
@@ -190,6 +290,8 @@ export function MemoriesPage() {
       const input: MemoryInput = {
         ...(editing ? { id: editing.id } : {}),
         memory_type: form.memoryType,
+        topic_key: form.topicKey.trim() || undefined,
+        ...(editing?.subject_key ? { subject_key: editing.subject_key } : {}),
         scope_id: form.scopeId.trim() || undefined,
         title: form.title.trim(),
         content: form.content.trim(),
@@ -204,7 +306,7 @@ export function MemoriesPage() {
       await refreshDashboard(true);
       setReloadKey((value) => value + 1);
       setModalOpen(false);
-      toast("success", editing ? "记忆已更新" : "记忆已收录");
+      toast("success", editing ? "记忆已更新，摘要将自动重建" : "记忆已收录，摘要将自动重建");
     } catch (caught) {
       const message = errorMessage(caught);
       setFieldErrors((prev) => ({ ...prev, form: message }));
@@ -230,16 +332,167 @@ export function MemoriesPage() {
     }
   };
 
-  const activeFilters = Boolean(query.trim() || typeFilter !== "all" || scopeFilter !== "all");
+  const updateNode = async (node: MemoryNode, patch: { status?: string; pinned?: boolean }, message: string) => {
+    if (nodeBusy) return;
+    setNodeBusy(node.id);
+    try {
+      await api.UpdateMemoryNode(node.id, patch.status ?? node.status, patch.pinned ?? node.pinned);
+      setReloadKey((value) => value + 1);
+      await refreshDashboard(true);
+      toast("success", message);
+    } catch (caught) {
+      toast("error", errorMessage(caught));
+    } finally {
+      setNodeBusy(null);
+    }
+  };
+
+  const rebuildNode = async (node: MemoryNode) => {
+    if (nodeBusy) return;
+    setNodeBusy(node.id);
+    try {
+      await api.RebuildMemoryNode(node.id);
+      setReloadKey((value) => value + 1);
+      toast("info", "已排队重建摘要，完成后会自动刷新");
+    } catch (caught) {
+      toast("error", errorMessage(caught));
+    } finally {
+      setNodeBusy(null);
+    }
+  };
+
+  const activeFilters = Boolean(query.trim() || scopeFilter !== "all" || !loading);
   const clearFilters = () => {
     setQuery("");
-    setDebouncedQuery("");
-    setTypeFilter("all");
     setScopeFilter("all");
   };
 
+  const scopeBadge = (tree: MemoryTree) =>
+    tree.scope_type === "user" ? "用户画像" : tree.scope_id ? `项目 · ${tree.scope_id}` : "项目 · 全局";
+
+  const renderNodeActions = (node: MemoryNode, archived: boolean) => (
+    <div className="memory-node__actions">
+      <button
+        type="button"
+        className={cx("icon-btn icon-btn--small", node.pinned && "is-active")}
+        aria-label={node.pinned ? `解锁摘要 ${node.title}` : `锁定摘要 ${node.title}`}
+        title={node.pinned ? "已锁定（自动汇总不改写）" : "锁定摘要（不被自动改写）"}
+        disabled={nodeBusy === node.id}
+        onClick={() =>
+          void updateNode(
+            node,
+            { pinned: !node.pinned },
+            node.pinned ? "已解除摘要锁定" : "已锁定摘要，自动汇总不会覆盖它",
+          )
+        }
+      >
+        {node.pinned ? <LockOpen size={14} aria-hidden="true" /> : <Lock size={14} aria-hidden="true" />}
+      </button>
+      <button
+        type="button"
+        className="icon-btn icon-btn--small"
+        aria-label={`重建摘要 ${node.title}`}
+        title="清空并重建这张摘要"
+        disabled={nodeBusy === node.id}
+        onClick={() => void rebuildNode(node)}
+      >
+        <RotateCcw size={14} aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        className="icon-btn icon-btn--small"
+        aria-label={archived ? `恢复摘要 ${node.title}` : `归档摘要 ${node.title}`}
+        title={archived ? "恢复摘要" : "归档摘要（停止注入）"}
+        disabled={nodeBusy === node.id}
+        onClick={() =>
+          void updateNode(
+            node,
+            { status: archived ? "active" : "archived" },
+            archived ? "摘要已恢复" : "摘要已归档，不再注入",
+          )
+        }
+      >
+        <Archive size={14} aria-hidden="true" />
+      </button>
+    </div>
+  );
+
+  const renderTopic = (topic: MemoryTopic, index: number) => {
+    const node = topic.node;
+    const facts = topic.facts ?? [];
+    const archived = node.status === "archived";
+    return (
+      <article
+        key={node.id || `${node.topic_key}-${index}`}
+        className={cx("memory-node", archived && "is-archived", node.pinned && "is-pinned")}
+      >
+        <header className="memory-node__head">
+          <div className="memory-node__title">
+            <span className="memory-node__eyebrow">L2 · 主题卡</span>
+            <h4>{node.title || "未归类"}</h4>
+            <div className="memory-node__badges">
+              {node.topic_key && <Badge tone="neutral">{node.topic_key}</Badge>}
+              {node.dirty && <Badge tone="warning">重建中</Badge>}
+              {node.pinned && <Badge tone="info">已锁定</Badge>}
+              {archived && <Badge tone="neutral">已归档</Badge>}
+              <span className="memory-node__count">{facts.length} 条事实</span>
+            </div>
+          </div>
+          {renderNodeActions(node, archived)}
+        </header>
+        <p className={cx("memory-node__summary", !node.summary && "is-empty")}>
+          {node.summary || (node.dirty ? "摘要正在后台重建，完成前不会注入。" : "暂无摘要，点“重建摘要”生成。")}
+        </p>
+        {facts.length > 0 && (
+          <ul className="memory-facts">
+            {facts.map((fact) => (
+              <li key={fact.id} className={cx("memory-fact", fact.status === "archived" && "is-archived")}>
+                <div className="memory-fact__main">
+                  <div className="memory-fact__title">
+                    <span className="memory-node__eyebrow">L1</span>
+                    <strong>{fact.title}</strong>
+                    {fact.status === "archived" && <Badge tone="neutral">已归档</Badge>}
+                  </div>
+                  <p>{fact.content}</p>
+                </div>
+                <div className="memory-fact__meta">
+                  <ImportanceStars value={fact.importance} />
+                  <span className="memory-fact__source">
+                    {SOURCE_LABELS[fact.source_type] ?? fact.source_type}
+                    {fact.source_id ? ` · ${fact.source_id.slice(0, 14)}${fact.source_id.length > 14 ? "…" : ""}` : ""}
+                  </span>
+                  <span title={formatFullTime(fact.updated_at)}>更新于 {formatFullTime(fact.updated_at)}</span>
+                </div>
+                <div className="memory-fact__actions">
+                  <button
+                    type="button"
+                    className="icon-btn icon-btn--small"
+                    aria-label={`编辑记忆 ${fact.title}`}
+                    title="编辑事实"
+                    onClick={() => openEdit(fact)}
+                  >
+                    <Pencil size={14} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn icon-btn--small icon-btn--danger"
+                    aria-label={`删除记忆 ${fact.title}`}
+                    title="删除事实"
+                    onClick={() => setDeleteTarget(fact)}
+                  >
+                    <Trash2 size={14} aria-hidden="true" />
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </article>
+    );
+  };
+
   return (
-    <div className="memories-page">
+    <div className="memories-page memory-tree-page">
       <div className="list-toolbar list-toolbar--filters">
         <div className="search-box">
           <Search size={16} aria-hidden="true" />
@@ -247,7 +500,7 @@ export function MemoriesPage() {
             type="search"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="搜索标题、内容或作用域…"
+            placeholder="搜索画像、主题或事实…"
             aria-label="搜索记忆"
           />
           {query && (
@@ -255,19 +508,6 @@ export function MemoriesPage() {
               <X size={15} aria-hidden="true" />
             </button>
           )}
-        </div>
-        <div className="filter-pills" role="group" aria-label="按记忆类型筛选">
-          {TYPE_FILTERS.map((item) => (
-            <button
-              key={item.key}
-              type="button"
-              className={cx("filter-pill", typeFilter === item.key && "is-active")}
-              aria-pressed={typeFilter === item.key}
-              onClick={() => setTypeFilter(item.key)}
-            >
-              {item.label}
-            </button>
-          ))}
         </div>
         <div className="scope-filter">
           <label htmlFor="memory-scope-filter" className="sr-only">按作用域筛选</label>
@@ -278,17 +518,28 @@ export function MemoriesPage() {
           >
             <option value="all">全部作用域</option>
             {scopeOptions.map((scope) => (
-              <option key={scope} value={scope}>{scope}</option>
+              <option key={scope.key} value={scope.key}>{scope.label}</option>
             ))}
+            {other.length > 0 && <option value="legacy:other">任务/会话记录</option>}
           </select>
         </div>
         <span className="list-count" role="status">
           {loading ? <RefreshCw size={13} className="spin" aria-hidden="true" /> : null}
-          {loading ? "筛选中…" : `${items.length} 条记忆`}
+          {loading ? "加载中…" : `${visibleTrees.length} 个作用域 · ${factCount} 条事实`}
         </span>
-        <Button variant="primary" icon={<Plus size={16} />} onClick={openCreate}>
-          新增记忆
+        <Button icon={<RefreshCw size={14} />} onClick={() => setReloadKey((value) => value + 1)}>
+          刷新
         </Button>
+        <Button variant="primary" icon={<Plus size={16} />} onClick={openCreate}>
+          新增事实
+        </Button>
+      </div>
+
+      <div className="memory-tree-hint">
+        <Brain size={15} aria-hidden="true" />
+        <span>
+          自动沉淀已开启时，每一轮只注入作用域画像与相关主题摘要；点开事实可见原文证据。删除或编辑事实后，摘要会自动重建。
+        </span>
       </div>
 
       {error ? (
@@ -304,81 +555,111 @@ export function MemoriesPage() {
             }
           />
         </div>
-      ) : loading ? (
-        <div className="memory-skeleton-grid" aria-busy="true" aria-label="正在加载记忆">
-          {Array.from({ length: 4 }).map((_, index) => (
-            <div className="memory-skeleton-card" key={index}>
-              <SkeletonRows count={1} />
-              <span className="skeleton skeleton--line" />
-              <span className="skeleton skeleton--block" />
-            </div>
-          ))}
+      ) : loading && visibleTrees.length === 0 && other.length === 0 ? (
+        <div className="memory-tree-skeleton" aria-busy="true" aria-label="正在加载记忆树">
+          <div className="memory-skeleton-card"><SkeletonRows count={2} /><span className="skeleton skeleton--block" /></div>
+          <div className="memory-skeleton-card"><SkeletonRows count={2} /><span className="skeleton skeleton--block" /></div>
         </div>
-      ) : items.length === 0 ? (
+      ) : visibleTrees.length === 0 && visibleOther.length === 0 ? (
         <div className="panel">
           <EmptyState
             icon={Brain}
-            title={activeFilters ? "未找到记忆" : "暂无记忆"}
+            title={activeFilters ? "未找到匹配的记忆" : "暂无记忆"}
+            description={
+              activeFilters
+                ? undefined
+                : "聊几句自然表达偏好或项目约束，YOUYOU 会在后台自动沉淀成分层记忆树。"
+            }
             action={
               activeFilters ? (
                 <Button onClick={clearFilters}>清除筛选</Button>
               ) : (
-                <Button variant="primary" icon={<Plus size={15} />} onClick={openCreate}>新增记忆</Button>
+                <Button variant="primary" icon={<Plus size={15} />} onClick={openCreate}>新增事实</Button>
               )
             }
           />
         </div>
       ) : (
-        <div className="memory-grid" aria-busy={loading}>
-          {items.map((memory) => (
-            <article key={memory.id} className={cx("memory-card", `memory-card--${memory.memory_type}`, memory.status === "archived" && "is-archived")}>
-              <header className="memory-card__head">
-                <div className="memory-card__type">
-                  <Badge tone={memory.memory_type === "experience" ? "accent" : memory.memory_type === "project" ? "info" : "neutral"}>
-                    {MEMORY_TYPE_LABELS[memory.memory_type] ?? memory.memory_type}
-                  </Badge>
-                  {memory.status === "archived" && <Badge tone="neutral">已归档</Badge>}
-                </div>
-                <ImportanceStars value={memory.importance} />
-              </header>
-              <h3>{memory.title}</h3>
-              <p className="memory-card__content">{memory.content}</p>
-              <dl className="memory-card__facts">
-                {memory.scope_id && (
+        <div className="memory-tree" aria-busy={loading}>
+          {visibleTrees.map((tree) => {
+            const topics = tree.topics ?? [];
+            const rootArchived = tree.root.status === "archived";
+            return (
+              <section key={scopeKey(tree)} className={cx("memory-tree__scope", rootArchived && "is-archived")}>
+                <header className="memory-tree__head">
                   <div>
-                    <dt>作用域</dt>
-                    <dd><code>{memory.scope_id}</code></dd>
+                    <h3>{tree.title}</h3>
+                    <div className="memory-node__badges">
+                      <Badge tone={tree.scope_type === "user" ? "accent" : "info"}>{scopeBadge(tree)}</Badge>
+                      {tree.root.dirty && <Badge tone="warning">画像重建中</Badge>}
+                      {tree.root.pinned && <Badge tone="info">画像已锁定</Badge>}
+                      {rootArchived && <Badge tone="neutral">画像已归档</Badge>}
+                      <span className="memory-node__count">{topics.length} 个主题</span>
+                    </div>
+                  </div>
+                  {renderNodeActions(tree.root, rootArchived)}
+                </header>
+                <div className={cx("memory-root-card", tree.root.dirty && "is-dirty")}>
+                  <div className="memory-node__eyebrow">L3 · 作用域画像</div>
+                  <p className={cx("memory-node__summary", !tree.root.summary && "is-empty")}>
+                    {tree.root.summary || (tree.root.dirty ? "画像正在后台重建，完成前不会注入。" : "暂无画像摘要。首次沉淀后会自动生成。")}
+                  </p>
+                </div>
+                {topics.length === 0 ? (
+                  <p className="memory-tree__empty">这个作用域还没有主题卡。新增事实或完成对话后，后台会自动归类并生成摘要。</p>
+                ) : (
+                  <div className="memory-topics-grid">
+                    {topics.map((topic, index) => renderTopic(topic, index))}
                   </div>
                 )}
+              </section>
+            );
+          })}
+          {visibleOther.length > 0 && (
+            <section className="memory-tree__scope memory-tree__legacy">
+              <header className="memory-tree__head">
                 <div>
-                  <dt>来源</dt>
-                  <dd>{memory.source_type}{memory.source_id ? ` · ${memory.source_id}` : ""}</dd>
+                  <h3>任务与会话记录</h3>
+                  <div className="memory-node__badges">
+                    <Badge tone="neutral">旧版平铺记录</Badge>
+                    <span className="memory-node__count">{visibleOther.length} 条</span>
+                  </div>
                 </div>
-                <div>
-                  <dt>更新</dt>
-                  <dd title={formatFullTime(memory.updated_at)}>{formatAgo(memory.updated_at)}</dd>
-                </div>
-              </dl>
-              <footer className="memory-card__footer">
-                <span className="memory-card__access">被引用 {memory.access_count} 次</span>
-                <div className="memory-card__actions">
-                  <button type="button" className="icon-btn icon-btn--small" aria-label={`编辑记忆 ${memory.title}`} title="编辑" onClick={() => openEdit(memory)}>
-                    <Pencil size={15} aria-hidden="true" />
-                  </button>
-                  <button type="button" className="icon-btn icon-btn--small icon-btn--danger" aria-label={`删除记忆 ${memory.title}`} title="删除" onClick={() => setDeleteTarget(memory)}>
-                    <Trash2 size={15} aria-hidden="true" />
-                  </button>
-                </div>
-              </footer>
-            </article>
-          ))}
+              </header>
+              <div className="memory-grid">
+                {visibleOther.map((memory) => (
+                  <article key={memory.id} className={cx("memory-card", `memory-card--${memory.memory_type}`, memory.status === "archived" && "is-archived")}>
+                    <header className="memory-card__head">
+                      <div className="memory-card__type">
+                        <Badge tone="neutral">{MEMORY_TYPE_LABELS[memory.memory_type] ?? memory.memory_type}</Badge>
+                      </div>
+                      <ImportanceStars value={memory.importance} />
+                    </header>
+                    <h3>{memory.title}</h3>
+                    <p className="memory-card__content">{memory.content}</p>
+                    <footer className="memory-card__footer">
+                      <span className="memory-card__access">{SOURCE_LABELS[memory.source_type] ?? memory.source_type}</span>
+                      <div className="memory-card__actions">
+                        <button type="button" className="icon-btn icon-btn--small" aria-label={`编辑记忆 ${memory.title}`} title="编辑" onClick={() => openEdit(memory)}>
+                          <Pencil size={15} aria-hidden="true" />
+                        </button>
+                        <button type="button" className="icon-btn icon-btn--small icon-btn--danger" aria-label={`删除记忆 ${memory.title}`} title="删除" onClick={() => setDeleteTarget(memory)}>
+                          <Trash2 size={15} aria-hidden="true" />
+                        </button>
+                      </div>
+                    </footer>
+                  </article>
+                ))}
+              </div>
+            </section>
+          )}
         </div>
       )}
 
       <Modal
         open={modalOpen}
         onClose={() => !saving && setModalOpen(false)}
-        title={editing ? "编辑记忆" : "新增记忆"}
+        title={editing ? "编辑事实" : "新增事实"}
         size="lg"
         busy={saving}
         icon={Brain}
@@ -386,7 +667,7 @@ export function MemoriesPage() {
           <>
             <Button onClick={() => setModalOpen(false)} disabled={saving}>取消</Button>
             <Button variant="primary" onClick={() => void submitForm()} loading={saving}>
-              {editing ? "保存修改" : "保存记忆"}
+              {editing ? "保存修改" : "保存事实"}
             </Button>
           </>
         }
@@ -419,7 +700,7 @@ export function MemoriesPage() {
               value={form.content}
               maxLength={4000}
               onChange={(event) => updateForm("content", event.target.value)}
-              placeholder="输入内容"
+              placeholder="输入一条自包含、可复用的事实"
               aria-invalid={Boolean(fieldErrors.content) || undefined}
               aria-describedby={fieldErrors.content ? "memory-content-error" : undefined}
             />
@@ -430,12 +711,29 @@ export function MemoriesPage() {
             <select
               id="memory-type"
               value={form.memoryType}
-              onChange={(event) => updateForm("memoryType", event.target.value as MemoryType)}
+              onChange={(event) => setMemoryType(event.target.value as MemoryType)}
             >
               {Object.entries(MEMORY_TYPE_LABELS).map(([value, label]) => (
                 <option key={value} value={value}>{label}</option>
               ))}
             </select>
+          </div>
+          <div className="field">
+            <label htmlFor="memory-topic">主题</label>
+            {topicsForForm.length > 0 ? (
+              <select
+                id="memory-topic"
+                value={form.topicKey}
+                onChange={(event) => updateForm("topicKey", event.target.value)}
+              >
+                {topicsForForm.map((topic) => (
+                  <option key={topic.key} value={topic.key}>{topic.title}</option>
+                ))}
+              </select>
+            ) : (
+              <input id="memory-topic" value="不参与自动记忆树" disabled />
+            )}
+            <p className="field-hint">不确定性内容请留空或选“其他”，由后台摘要统一整理。</p>
           </div>
           <div className="field">
             <label htmlFor="memory-status">状态</label>
@@ -454,10 +752,10 @@ export function MemoriesPage() {
               id="memory-scope"
               value={form.scopeId}
               onChange={(event) => updateForm("scopeId", event.target.value)}
-              placeholder="例如 youyou 或 conv-weekly"
+              placeholder="项目 ID，例如 Hi"
               aria-describedby="memory-scope-hint"
             />
-            <p className="field-hint" id="memory-scope-hint">留空表示全局。</p>
+            <p className="field-hint" id="memory-scope-hint">用户记忆全局生效；项目/经验记忆填项目 ID。</p>
           </div>
           <div className="field">
             <label htmlFor="memory-source-type">来源类型</label>
@@ -468,7 +766,7 @@ export function MemoriesPage() {
               aria-invalid={Boolean(fieldErrors.sourceType) || undefined}
             >
               {knownSourceTypes.map((item) => (
-                <option key={item.value} value={item.value}>{item.label}</option>
+                <option key={item} value={item}>{SOURCE_LABELS[item] ?? item}</option>
               ))}
             </select>
             {fieldErrors.sourceType && <p className="field-error" role="alert">{fieldErrors.sourceType}</p>}
@@ -500,7 +798,7 @@ export function MemoriesPage() {
               ))}
               <span className="importance-picker__text">{form.importance} / 5</span>
             </div>
-            <p className="field-hint">1–5 星。</p>
+            <p className="field-hint">1–5 星。自动沉淀的事实重要性至少为 3。</p>
           </div>
         </div>
       </Modal>
@@ -509,9 +807,9 @@ export function MemoriesPage() {
         open={deleteTarget !== null}
         onClose={() => !deleteBusy && setDeleteTarget(null)}
         onConfirm={() => void confirmDelete()}
-        title="删除这条记忆？"
-        description={deleteTarget ? `删除「${deleteTarget.title}」，无法恢复。` : ""}
-        confirmLabel="删除记忆"
+        title="删除这条事实？"
+        description={deleteTarget ? `删除「${deleteTarget.title}」，其来源证据、旧版本记录与摘要中的内容都会被清理。` : ""}
+        confirmLabel="删除事实"
         busy={deleteBusy}
       />
     </div>

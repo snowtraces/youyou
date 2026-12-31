@@ -18,9 +18,9 @@ func (s *Store) CreateMemory(m *types.Memory) error {
 		m.Status = "active"
 	}
 	_, err := s.db.Exec(`INSERT INTO memories
-		(id, memory_type, scope_id, title, content, source_type, source_id, importance, status, valid_until, access_count, created_at, updated_at)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		m.ID, string(m.MemoryType), nullable(m.ScopeID), m.Title, m.Content, nullable(m.SourceType), nullable(m.SourceID),
+		(id, memory_type, scope_id, topic_key, subject_key, title, content, source_type, source_id, importance, status, valid_until, access_count, created_at, updated_at)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		m.ID, string(m.MemoryType), nullable(m.ScopeID), m.TopicKey, m.SubjectKey, m.Title, m.Content, nullable(m.SourceType), nullable(m.SourceID),
 		m.Importance, m.Status, nullableInt(m.ValidUntil), m.AccessCount, m.CreatedAt, m.UpdatedAt)
 	if err != nil {
 		return fmt.Errorf("create memory: %w", err)
@@ -29,9 +29,9 @@ func (s *Store) CreateMemory(m *types.Memory) error {
 }
 
 func (s *Store) UpdateMemory(m *types.Memory) error {
-	result, err := s.db.Exec(`UPDATE memories SET memory_type=?, scope_id=?, title=?, content=?, source_type=?,
+	result, err := s.db.Exec(`UPDATE memories SET memory_type=?, scope_id=?, topic_key=?, subject_key=?, title=?, content=?, source_type=?,
 		source_id=?, importance=?, status=?, valid_until=?, updated_at=? WHERE id=?`,
-		string(m.MemoryType), nullable(m.ScopeID), m.Title, m.Content, nullable(m.SourceType), nullable(m.SourceID),
+		string(m.MemoryType), nullable(m.ScopeID), m.TopicKey, m.SubjectKey, m.Title, m.Content, nullable(m.SourceType), nullable(m.SourceID),
 		m.Importance, m.Status, nullableInt(m.ValidUntil), m.UpdatedAt, m.ID)
 	if err != nil {
 		return fmt.Errorf("update memory: %w", err)
@@ -48,7 +48,7 @@ func scanMemory(scanner interface{ Scan(...any) error }, withScore bool) (*types
 	var scopeID, sourceType, sourceID sql.NullString
 	var validUntil sql.NullInt64
 	var score float64
-	targets := []any{&m.ID, &memoryType, &scopeID, &m.Title, &m.Content, &sourceType, &sourceID,
+	targets := []any{&m.ID, &memoryType, &scopeID, &m.TopicKey, &m.SubjectKey, &m.Title, &m.Content, &sourceType, &sourceID,
 		&m.Importance, &status, &validUntil, &m.AccessCount, &m.CreatedAt, &m.UpdatedAt}
 	if withScore {
 		targets = append(targets, &score)
@@ -71,7 +71,7 @@ func scanMemory(scanner interface{ Scan(...any) error }, withScore bool) (*types
 	return &m, nil
 }
 
-const memoryColumns = `m.id, m.memory_type, m.scope_id, m.title, m.content, m.source_type, m.source_id,
+const memoryColumns = `m.id, m.memory_type, m.scope_id, m.topic_key, m.subject_key, m.title, m.content, m.source_type, m.source_id,
 	m.importance, m.status, m.valid_until, m.access_count, m.created_at, m.updated_at`
 
 func (s *Store) GetMemory(id string) (*types.Memory, error) {

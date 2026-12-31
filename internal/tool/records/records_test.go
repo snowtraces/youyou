@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/snowtraces/youyou/internal/security"
 	"github.com/snowtraces/youyou/pkg/types"
 )
 
@@ -85,5 +86,43 @@ func TestTaskListDefaultsToUnfinishedAndSupportsAll(t *testing.T) {
 		if len([]rune(item.ResultPreview)) > 301 {
 			t.Fatalf("result preview not bounded: %d", len([]rune(item.ResultPreview)))
 		}
+	}
+}
+
+type fakeMemoryReader struct {
+	nodeID    string
+	workspace string
+	detail    map[string]any
+}
+
+func (f *fakeMemoryReader) ReadNodeForWorkspace(nodeID, workspace string) (map[string]any, error) {
+	f.nodeID, f.workspace = nodeID, workspace
+	return f.detail, nil
+}
+
+func TestMemoryReadIsScopedReadOnlyDrillDown(t *testing.T) {
+	reader := &fakeMemoryReader{detail: map[string]any{
+		"node_id": "mnode_topic", "layer": "topic", "title": "技术栈与架构", "summary": "使用 SQLite",
+		"facts": []types.Memory{{ID: "mem_1", Title: "存储", Content: "项目使用 SQLite"}},
+	}}
+	adapter := NewMemoryRead(reader)
+	if adapter.Name() != "memory.read" || adapter.RiskLevel() != types.RiskL0 || !adapter.Idempotent() {
+		t.Fatalf("memory.read adapter metadata = %s risk=%v", adapter.Name(), adapter.RiskLevel())
+	}
+	raw, _ := json.Marshal(map[string]any{"node_id": "mnode_topic"})
+	ctx := security.WithWorkspace(context.Background(), `D:\work\proj-a`)
+	res, err := adapter.Execute(ctx, raw)
+	if err != nil || !res.Success || !strings.Contains(res.Output, "项目使用 SQLite") {
+		t.Fatalf("memory.read result = %+v err=%v", res, err)
+	}
+	if reader.nodeID != "mnode_topic" || reader.workspace != `D:\work\proj-a` {
+		t.Fatalf("reader scope not passed through: %+v", reader)
+	}
+	if res.Metadata["untrusted"] != true {
+		t.Fatalf("memory.read should be marked untrusted: %+v", res.Metadata)
+	}
+	bad, err := adapter.Execute(ctx, json.RawMessage(`{}`))
+	if err != nil || bad.Success || !strings.Contains(bad.Error, "node_id") {
+		t.Fatalf("missing node_id result = %+v err=%v", bad, err)
 	}
 }

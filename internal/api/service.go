@@ -437,6 +437,37 @@ func (s *Service) DeleteMemory(id string) error {
 	return s.core.Memory.Delete(id)
 }
 
+// GetMemoryForest returns the hierarchical memory tree (profile card, topic
+// cards, fact leaves) plus legacy flat task/session records.
+func (s *Service) GetMemoryForest() (*types.MemoryForest, error) {
+	if err := s.requireCore(); err != nil {
+		return nil, err
+	}
+	return s.core.Memory.Forest()
+}
+
+// UpdateMemoryNode archives/unarchives or pins/unpins a derived summary card.
+func (s *Service) UpdateMemoryNode(nodeID, status string, pinned bool) (*types.MemoryNode, error) {
+	if err := s.requireCore(); err != nil {
+		return nil, err
+	}
+	return s.core.Memory.UpdateNodeState(nodeID, status, pinned)
+}
+
+// RebuildMemoryNode clears a manual lock and schedules a fresh summary roll-up.
+func (s *Service) RebuildMemoryNode(nodeID string) error {
+	if err := s.requireCore(); err != nil {
+		return err
+	}
+	if err := s.core.Memory.RebuildNode(nodeID); err != nil {
+		return err
+	}
+	if s.core.MemoryAuto != nil {
+		s.core.MemoryAuto.Wake()
+	}
+	return nil
+}
+
 // ---- Scheduler -----------------------------------------------------------
 
 func (s *Service) ListSchedules() ([]types.ScheduleJob, error) {

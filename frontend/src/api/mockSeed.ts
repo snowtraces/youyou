@@ -1101,6 +1101,7 @@ export function createSeedState(now = Date.now()): MockState {
     asr_timeout_seconds: 120,
     workspace_root: "C:\\Users\\demo\\.youyou\\workspace",
     theme: "light",
+    memory_auto_consolidate: true,
   };
 
   const health: HealthStatus = {

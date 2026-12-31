@@ -271,6 +271,8 @@ type Memory struct {
 	ID          string     `json:"id"`
 	MemoryType  MemoryType `json:"memory_type"`
 	ScopeID     string     `json:"scope_id,omitempty"`
+	TopicKey    string     `json:"topic_key,omitempty"`
+	SubjectKey  string     `json:"subject_key,omitempty"`
 	Title       string     `json:"title"`
 	Content     string     `json:"content"`
 	SourceType  string     `json:"source_type"`
@@ -288,6 +290,8 @@ type MemoryInput struct {
 	ID         string     `json:"id,omitempty"`
 	MemoryType MemoryType `json:"memory_type"`
 	ScopeID    string     `json:"scope_id,omitempty"`
+	TopicKey   string     `json:"topic_key,omitempty"`
+	SubjectKey string     `json:"subject_key,omitempty"`
 	Title      string     `json:"title"`
 	Content    string     `json:"content"`
 	SourceType string     `json:"source_type"`
@@ -303,6 +307,48 @@ type MemoryFilter struct {
 	ScopeID    string     `json:"scope_id,omitempty"`
 	Status     string     `json:"status,omitempty"`
 	Limit      int        `json:"limit,omitempty"`
+}
+
+// MemoryNode is a derived summary node in the hierarchical memory tree.
+// Layer "topic" nodes sit below one "root" profile card per scope.
+type MemoryNode struct {
+	ID              string `json:"id"`
+	ScopeType       string `json:"scope_type"`
+	ScopeID         string `json:"scope_id,omitempty"`
+	ParentID        string `json:"parent_id,omitempty"`
+	Layer           string `json:"layer"`
+	TopicKey        string `json:"topic_key,omitempty"`
+	Title           string `json:"title"`
+	Summary         string `json:"summary"`
+	Status          string `json:"status"`
+	Dirty           bool   `json:"dirty"`
+	Pinned          bool   `json:"pinned"`
+	SummaryAttempts int    `json:"summary_attempts,omitempty"`
+	UpdatedAt       int64  `json:"updated_at"`
+	CreatedAt       int64  `json:"created_at"`
+}
+
+// MemoryTopic groups active fact leaves under one derived topic card.
+type MemoryTopic struct {
+	Node  MemoryNode `json:"node"`
+	Facts []Memory   `json:"facts"`
+}
+
+// MemoryTree is one scope's visible tree: root profile card, topic cards and
+// their fact leaves.
+type MemoryTree struct {
+	ScopeType string        `json:"scope_type"`
+	ScopeID   string        `json:"scope_id,omitempty"`
+	Title     string        `json:"title"`
+	Root      MemoryNode    `json:"root"`
+	Topics    []MemoryTopic `json:"topics"`
+}
+
+// MemoryForest is the full management view: hierarchical trees plus legacy
+// flat records (task/session types) that do not take part in auto consolidation.
+type MemoryForest struct {
+	Trees []MemoryTree `json:"trees"`
+	Other []Memory     `json:"other"`
 }
 
 type ToolDefinition struct {
@@ -482,6 +528,10 @@ type AppSettings struct {
 	ASRTimeoutSeconds  int      `json:"asr_timeout_seconds"`
 	WorkspaceRoot      string   `json:"workspace_root"`
 	Theme              string   `json:"theme"`
+	// MemoryAutoConsolidate defaults to true when absent. A pointer keeps
+	// legacy stored settings (without the field) distinguishable from an
+	// explicit opt-out.
+	MemoryAutoConsolidate *bool `json:"memory_auto_consolidate,omitempty"`
 }
 
 type HealthStatus struct {

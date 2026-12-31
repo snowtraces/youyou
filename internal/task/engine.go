@@ -174,6 +174,10 @@ type Engine struct {
 
 	notifierMu sync.RWMutex
 	notifier   func(task *types.Task, result *types.TaskResult)
+	// finalizeMu keeps the brief terminal transition together with its
+	// post-finish writes (assistant message/notification). WaitForTerminal uses
+	// a read lock so tests and CLI callers never observe a half-finalized task.
+	finalizeMu sync.RWMutex
 	now        func() time.Time
 	startedAt  int64
 	activeN    atomic.Int32

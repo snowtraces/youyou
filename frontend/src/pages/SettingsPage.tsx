@@ -606,6 +606,7 @@ function SecurityPanel() {
     return <InlineNotice tone="info">正在加载设置…</InlineNotice>;
   }
 
+  const memoryAutoEnabled = draft.memory_auto_consolidate !== false;
   const normalize = (value: string) => value.trim().replace(/[\\/]+$/, "");
   const extraDirs = draft.allowed_directories ?? [];
   const updateDraft = <K extends keyof AppSettings>(key: K, value: AppSettings[K]) => {
@@ -770,6 +771,24 @@ function SecurityPanel() {
           />
         </div>
         {draft.auto_approve_l2 && <InlineNotice tone="warning" title="已开启自动通过 L2" />}
+      </div>
+
+      <div className="settings-card">
+        <div className="danger-switch-row">
+          <div>
+            <h3>记忆自动沉淀</h3>
+            <p className="card-copy">
+              在对话或任务收尾后，后台自动把稳定的偏好、项目约束和已验证经验整理成分层记忆树，无需逐条确认。
+              需要额外模型调用（每批抽取与归并最多 2 次，摘要按作用域合并），数据只发送给当前配置的模型提供商，
+              结果仅保存在本机；可随时在“记忆”页管理或关闭此开关。
+            </p>
+          </div>
+          <Switch
+            checked={memoryAutoEnabled}
+            onChange={(next) => updateDraft("memory_auto_consolidate", next)}
+            label="记忆自动沉淀"
+          />
+        </div>
       </div>
 
       <div className="settings-card">

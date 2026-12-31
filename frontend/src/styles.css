@@ -2758,3 +2758,71 @@ textarea { min-height: 80px; }
 .task-detail--inspector .task-deliverables .generated-file__action.btn {
   width: 28px; min-width: 28px; height: 28px; padding: 0; border-radius: 5px;
 }
+
+/* Hierarchical memory tree */
+.memory-tree-page { display: flex; flex-direction: column; gap: 12px; }
+.memory-tree-hint {
+  display: flex; align-items: flex-start; gap: 8px; padding: 9px 12px; border-radius: 8px;
+  border: 1px solid var(--line-soft); background: var(--surface-2); color: var(--ink-2);
+  font-size: 12px; line-height: 1.6;
+}
+.memory-tree-hint svg { flex: 0 0 auto; margin-top: 2px; color: var(--accent); }
+.memory-tree { display: flex; flex-direction: column; gap: 22px; }
+.memory-tree__scope { display: flex; flex-direction: column; gap: 10px; }
+.memory-tree__scope.is-archived { opacity: 0.7; }
+.memory-tree__head {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding: 0 2px;
+}
+.memory-tree__head h3 { margin: 0 0 5px; font-size: 18px; font-weight: 650; color: var(--ink); }
+.memory-root-card {
+  border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 10px;
+  background: var(--surface); padding: 12px 15px; display: flex; flex-direction: column; gap: 6px;
+}
+.memory-root-card.is-dirty { border-left-color: var(--warning); }
+.memory-node {
+  border: 1px solid var(--line); border-radius: 10px; background: var(--surface);
+  padding: 13px 14px; display: flex; flex-direction: column; gap: 9px; min-width: 0;
+}
+.memory-node.is-pinned { border-color: var(--accent); }
+.memory-node.is-archived { opacity: 0.68; }
+.memory-node__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.memory-node__title { min-width: 0; flex: 1 1 180px; }
+.memory-node__title h4 { margin: 1px 0 6px; font-size: 14px; font-weight: 650; color: var(--ink); line-height: 1.45; word-break: break-word; }
+.memory-node__eyebrow { font-size: 10px; letter-spacing: 0.05em; color: var(--faint); font-family: var(--font-mono); text-transform: uppercase; }
+.memory-node__badges { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+.memory-node__count { font-size: 10.5px; color: var(--muted); }
+.memory-node__summary {
+  margin: 0; font-size: 12.5px; line-height: 1.68; color: var(--ink-2);
+  white-space: pre-wrap; word-break: break-word;
+}
+.memory-node__summary.is-empty { color: var(--faint); font-style: italic; }
+.memory-node__actions { display: flex; align-items: center; gap: 2px; flex: 0 0 auto; }
+.memory-node__actions .icon-btn.is-active { color: var(--accent); background: var(--accent-soft); }
+.memory-topics-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); gap: 12px; align-items: start; }
+.memory-facts { list-style: none; margin: 2px 0 0; padding: 0; display: flex; flex-direction: column; gap: 7px; }
+.memory-fact {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 8px;
+  padding: 9px 10px; border: 1px solid var(--line-soft); border-radius: 8px; background: var(--surface-2);
+}
+.memory-fact.is-archived { opacity: 0.65; }
+.memory-fact__main { min-width: 0; }
+.memory-fact__title { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; font-size: 12.5px; color: var(--ink); }
+.memory-fact__title strong { font-weight: 600; }
+.memory-fact__main p { margin: 4px 0 0; font-size: 12px; line-height: 1.62; color: var(--ink-2); white-space: pre-wrap; word-break: break-word; }
+.memory-fact__meta {
+  grid-column: 1 / -1; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px;
+  font-size: 10px; color: var(--muted);
+}
+.memory-fact__source { color: var(--accent-strong, var(--accent)); }
+.memory-fact__actions { display: flex; align-items: center; gap: 2px; justify-content: flex-end; }
+.memory-tree__empty {
+  margin: 0; padding: 14px; border: 1px dashed var(--line); border-radius: 9px;
+  color: var(--muted); font-size: 12.5px; background: var(--surface);
+}
+.memory-tree__legacy .memory-grid { margin-top: 2px; }
+.memory-tree-skeleton { display: grid; grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); gap: 12px; }
+@media (max-width: 720px) {
+  .memory-topics-grid { grid-template-columns: 1fr; }
+  .memory-tree__head { flex-direction: column; }
+}
