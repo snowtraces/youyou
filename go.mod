@@ -7,7 +7,7 @@ require (
 	github.com/danieljoos/wincred v1.2.3
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.2
 	github.com/wailsapp/wails/v3 v3.1.0
-	golang.org/x/net v0.60.0
+	golang.org/x/net v0.65.0
 	golang.org/x/sys v0.51.0
 	golang.org/x/text v0.45.0
 	modernc.org/sqlite v1.63.0
