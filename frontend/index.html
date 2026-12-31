@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="description" content="呦呦 YOUYOU — 本地对话、任务、记忆与自动化工作台" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#f4f4f4" />
+    <link rel="icon" type="image/png" href="/brand-logo.png" />
+    <title>呦呦 YOUYOU</title>
+    <script>
+      (function () {
+        try {
+          var theme = localStorage.getItem("youyou-theme");
+          if (theme === "light" || theme === "dark") {
+            document.documentElement.dataset.theme = theme;
+          }
+        } catch (_) {}
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

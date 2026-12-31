@@ -1,0 +1,414 @@
+// Package app is the composition root for the YOUYOU local runtime. It owns
+// storage, tools, security, agent runtime, scheduler and notifications, and has
+// no dependency on Wails so it can run inside a standalone agent process too.
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/snowtraces/youyou/internal/agent/planner"
+	agentruntime "github.com/snowtraces/youyou/internal/agent/runtime"
+	event "github.com/snowtraces/youyou/internal/bus"
+	"github.com/snowtraces/youyou/internal/credential"
+	"github.com/snowtraces/youyou/internal/memory"
+	"github.com/snowtraces/youyou/internal/modelconfig"
+	"github.com/snowtraces/youyou/internal/notification"
+	"github.com/snowtraces/youyou/internal/scheduler"
+	"github.com/snowtraces/youyou/internal/security"
+	"github.com/snowtraces/youyou/internal/settings"
+	"github.com/snowtraces/youyou/internal/storage"
+	"github.com/snowtraces/youyou/internal/task"
+	"github.com/snowtraces/youyou/internal/tool"
+	"github.com/snowtraces/youyou/internal/tool/external"
+	"github.com/snowtraces/youyou/internal/tool/filesystem"
+	"github.com/snowtraces/youyou/internal/tool/mcpclient"
+	toolrecords "github.com/snowtraces/youyou/internal/tool/records"
+	toolschedule "github.com/snowtraces/youyou/internal/tool/schedule"
+	shelltool "github.com/snowtraces/youyou/internal/tool/shell"
+	"github.com/snowtraces/youyou/internal/tool/websearch"
+	"github.com/snowtraces/youyou/internal/voice"
+	"github.com/snowtraces/youyou/internal/workspace"
+	"github.com/snowtraces/youyou/pkg/events"
+	"github.com/snowtraces/youyou/pkg/types"
+)
+
+const Version = "1.0.0-mvp"
+
+type Config struct {
+	DataDir       string
+	WorkspaceRoot string
+	Logger        *slog.Logger
+	Credentials   credential.Store
+}
+
+type Core struct {
+	Cfg           Config
+	Logger        *slog.Logger
+	Store         *storage.Store
+	Bus           *event.Bus
+	Security      *security.Service
+	Registry      *tool.Registry
+	Settings      *settings.Service
+	Memory        *memory.Service
+	Models        *modelconfig.Service
+	Credentials   credential.Store
+	Voice         *voice.Manager
+	Planner       *planner.Planner
+	Engine        *task.Engine
+	Chat          *agentruntime.ChatService
+	Scheduler     *scheduler.Service
+	Notifications *notification.Service
+	MCP           *mcpclient.Manager
+
+	mu             sync.Mutex
+	started        bool
+	closed         bool
+	voicePreparing atomic.Bool
+	voiceCancelMu  sync.Mutex
+	voiceCancel    context.CancelFunc
+	startedAt      int64
+}
+
+func DefaultDataDir() (string, error) {
+	if custom := strings.TrimSpace(os.Getenv("YOUYOU_DATA_DIR")); custom != "" {
+		abs, err := filepath.Abs(custom)
+		if err != nil {
+			return "", err
+		}
+		return abs, nil
+	}
+	base, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(base, "YOUYOU"), nil
+}
+
+func New(cfg Config) (*Core, error) {
+	logger := cfg.Logger
+	if logger == nil {
+		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	dataDir := strings.TrimSpace(cfg.DataDir)
+	if dataDir == "" {
+		dir, err := DefaultDataDir()
+		if err != nil {
+			return nil, fmt.Errorf("resolve data directory: %w", err)
+		}
+		dataDir = dir
+	}
+	absData, err := filepath.Abs(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(absData, 0o755); err != nil {
+		return nil, fmt.Errorf("create data directory: %w", err)
+	}
+	workspaces, err := workspace.New(strings.TrimSpace(cfg.WorkspaceRoot))
+	if err != nil {
+		return nil, fmt.Errorf("prepare workspace root: %w", err)
+	}
+	cfg.WorkspaceRoot = workspaces.Root()
+	cfg.DataDir = absData
+	cfg.Logger = logger
+	if cfg.Credentials == nil {
+		cfg.Credentials = credential.NewWindowsStore()
+	}
+	store, err := storage.Open(filepath.Join(absData, "youyou.db"))
+	if err != nil {
+		return nil, err
+	}
+	cleanup := func(cause error) (*Core, error) {
+		_ = store.Close()
+		return nil, cause
+	}
+	bus := event.NewBus()
+	sec, err := security.NewService(security.Policy{Workspace: cfg.WorkspaceRoot})
+	if err != nil {
+		return cleanup(err)
+	}
+	settingsSvc := settings.NewService(store, sec, cfg.WorkspaceRoot)
+	appSettings, err := settingsSvc.Get()
+	if err != nil {
+		return cleanup(fmt.Errorf("load settings: %w", err))
+	}
+	if err := sec.UpdatePolicy(security.Policy{
+		Workspace: cfg.WorkspaceRoot, AllowedDirectories: appSettings.AllowedDirectories,
+		AutoApproveL2: appSettings.AutoApproveL2,
+	}); err != nil {
+		return cleanup(fmt.Errorf("apply security policy: %w", err))
+	}
+
+	registry := tool.NewRegistry()
+	register := func(tools ...tool.Tool) error {
+		for _, candidate := range tools {
+			if err := registry.Register(candidate); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := register(shelltool.NewPowerShell(sec), shelltool.NewShell(sec)); err != nil {
+		return cleanup(err)
+	}
+	fsAdapters := filesystem.NewAll(sec)
+	for _, adapter := range fsAdapters {
+		if err := register(adapter); err != nil {
+			return cleanup(err)
+		}
+	}
+	if err := register(websearch.New()); err != nil {
+		return cleanup(err)
+	}
+	externalCfg := external.Config{}
+	if err := register(external.NewCodex(sec, externalCfg), external.NewDSH(sec, externalCfg)); err != nil {
+		return cleanup(err)
+	}
+	var mcpManager *mcpclient.Manager
+	if mcpConfigs, cfgErr := mcpclient.LoadConfigFile(mcpclient.DefaultConfigPath(absData)); cfgErr != nil {
+		logger.Warn("load MCP configuration failed", "error", cfgErr)
+	} else if len(mcpConfigs) > 0 {
+		startCtx, cancelStart := context.WithTimeout(context.Background(), 20*time.Second)
+		mcpManager = mcpclient.NewManager(registry, mcpConfigs, logger)
+		if startErr := mcpManager.Start(startCtx); startErr != nil {
+			logger.Warn("some MCP servers failed to start", "error", startErr)
+		}
+		cancelStart()
+	}
+	if configs, err := store.ListToolConfigs(); err == nil {
+		for _, tc := range configs {
+			_ = registry.SetEnabled(tc.Name, tc.Enabled)
+		}
+	}
+
+	memorySvc := memory.NewService(store, bus)
+	if err := register(toolrecords.NewMemoryList(memorySvc)); err != nil {
+		return cleanup(err)
+	}
+	modelsSvc := modelconfig.NewService(store, cfg.Credentials)
+	projectID := filepath.Base(cfg.WorkspaceRoot)
+	plannerSvc := planner.New(modelsSvc, memorySvc, registry, projectID, cfg.WorkspaceRoot)
+
+	engineCfg := task.DefaultConfig()
+	if appSettings.MaxConcurrentTasks > 0 {
+		engineCfg.MaxConcurrentTasks = appSettings.MaxConcurrentTasks
+	}
+	if appSettings.MaxTaskSteps > 0 {
+		engineCfg.MaxTaskSteps = appSettings.MaxTaskSteps
+	}
+	engine := task.NewEngine(store, registry, sec, bus, plannerSvc, logger, engineCfg, workspaces)
+	if err := register(toolrecords.NewTaskList(engine)); err != nil {
+		return cleanup(err)
+	}
+	chatSvc := agentruntime.NewChatService(store, engine, bus, workspaces)
+	notificationSvc := notification.NewService(store, bus)
+	engine.SetNotifier(func(t *types.Task, result *types.TaskResult) {
+		title, kind := "任务完成", "success"
+		if result != nil {
+			switch result.Status {
+			case types.TaskFailed:
+				title, kind = "任务失败", "error"
+			case types.TaskCancelled:
+				title, kind = "任务已取消", "info"
+			}
+		}
+		if strings.HasPrefix(t.Source, "schedule:") {
+			title = "定时任务 · " + t.Title
+		} else {
+			title = title + " · " + t.Title
+		}
+		body := ""
+		if result != nil {
+			body = result.Content
+		}
+		if len([]rune(body)) > 240 {
+			body = string([]rune(body)[:240]) + "…"
+		}
+		if body == "" {
+			body = title
+		}
+		if _, err := notificationSvc.Create(title, body, kind, t.ID); err != nil {
+			logger.Warn("create terminal notification failed", "task_id", t.ID, "error", err)
+		}
+	})
+
+	voiceCfg := voice.Config{
+		Mode: voice.Mode(appSettings.ASRProvider), Command: appSettings.ASRCommand,
+		Args: append([]string(nil), appSettings.ASRArgs...), TimeoutSeconds: appSettings.ASRTimeoutSeconds,
+		DataDir: filepath.Join(absData, "voice"),
+	}
+	if voiceCfg.Mode == "" {
+		voiceCfg.Mode = voice.ModeSenseVoice
+	}
+	voiceMgr, err := voice.NewManager(voiceCfg)
+	if err != nil {
+		return cleanup(fmt.Errorf("configure voice provider: %w", err))
+	}
+
+	core := &Core{
+		Cfg: cfg, Logger: logger, Store: store, Bus: bus, Security: sec, Registry: registry,
+		Settings: settingsSvc, Memory: memorySvc, Models: modelsSvc, Credentials: cfg.Credentials,
+		Voice: voiceMgr, Planner: plannerSvc, Engine: engine, Chat: chatSvc,
+		Notifications: notificationSvc, MCP: mcpManager, startedAt: types.NowMS(),
+	}
+	core.Scheduler = scheduler.NewService(store, engine, bus, logger)
+	for _, adapter := range toolschedule.NewAll(func() *scheduler.Service { return core.Scheduler }) {
+		if err := register(adapter); err != nil {
+			return cleanup(err)
+		}
+	}
+	return core, nil
+}
+
+func (c *Core) Start(ctx context.Context) error {
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return errors.New("core is closed")
+	}
+	if c.started {
+		c.mu.Unlock()
+		return nil
+	}
+	c.started = true
+	c.mu.Unlock()
+	if err := c.Engine.Start(ctx); err != nil {
+		return err
+	}
+	if err := c.Scheduler.Start(ctx); err != nil {
+		stopCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = c.Engine.Stop(stopCtx)
+		return err
+	}
+	return nil
+}
+
+func (c *Core) Stop(ctx context.Context) error {
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return nil
+	}
+	c.closed = true
+	c.started = false
+	c.mu.Unlock()
+	c.voiceCancelMu.Lock()
+	if c.voiceCancel != nil {
+		c.voiceCancel()
+		c.voiceCancel = nil
+	}
+	c.voiceCancelMu.Unlock()
+	var errs []error
+	if c.Scheduler != nil {
+		if err := c.Scheduler.Stop(ctx); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if c.Engine != nil {
+		if err := c.Engine.Stop(ctx); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if c.MCP != nil {
+		if err := c.MCP.Close(); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if c.Store != nil {
+		if err := c.Store.Close(); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (c *Core) VoiceConfigFromSettings(s types.AppSettings) voice.Config {
+	return voice.Config{
+		Mode: voice.Mode(s.ASRProvider), Command: s.ASRCommand, Args: append([]string(nil), s.ASRArgs...),
+		TimeoutSeconds: s.ASRTimeoutSeconds, DataDir: filepath.Join(c.Cfg.DataDir, "voice"),
+	}
+}
+
+func (c *Core) UpdateSettings(input types.AppSettings) (types.AppSettings, error) {
+	oldVoice := c.Voice.Config()
+	newVoice := c.VoiceConfigFromSettings(input)
+	if err := c.Voice.UpdateConfig(newVoice); err != nil {
+		return types.AppSettings{}, err
+	}
+	updated, err := c.Settings.Update(input)
+	if err != nil {
+		_ = c.Voice.UpdateConfig(oldVoice)
+		return types.AppSettings{}, err
+	}
+	return updated, nil
+}
+
+// PrepareVoiceAsync starts the verified model/runtime download in the
+// background. Progress and completion are published on the event bus.
+func (c *Core) PrepareVoiceAsync() bool {
+	if !c.voicePreparing.CompareAndSwap(false, true) {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	c.voiceCancelMu.Lock()
+	c.voiceCancel = cancel
+	c.voiceCancelMu.Unlock()
+	go func() {
+		defer c.voicePreparing.Store(false)
+		defer cancel()
+		err := c.Voice.Prepare(ctx, func(progress voice.Progress) {
+			c.Bus.Publish(events.New("voice.progress", "", "", map[string]any{"progress": progress}))
+		})
+		payload := map[string]any{"status": c.Voice.Status()}
+		if err != nil {
+			payload["error"] = err.Error()
+		}
+		c.Bus.Publish(events.New("voice.assets", "", "", payload))
+	}()
+	return true
+}
+
+func (c *Core) TranscribeWAV(ctx context.Context, wav []byte) (string, error) {
+	if len(wav) == 0 {
+		return "", errors.New("录音数据为空")
+	}
+	if len(wav) > 32*1024*1024 {
+		return "", errors.New("录音过长，请分段输入")
+	}
+	return c.Voice.TranscribeWAV(ctx, wav)
+}
+
+func (c *Core) Health() types.HealthStatus {
+	pending, _ := c.Engine.ListApprovals(string(types.ApprovalPending), 500)
+	models, _ := c.Models.List()
+	voiceReady := false
+	voiceStatus := c.Voice.Status()
+	switch voiceStatus.Mode {
+	case voice.ModeDisabled:
+		voiceReady = false
+	case voice.ModeCommand:
+		voiceReady = true
+	default:
+		voiceReady = voiceStatus.ModelReady && voiceStatus.RuntimeReady
+	}
+	status := "running"
+	if c.closed {
+		status = "stopped"
+	}
+	return types.HealthStatus{
+		Version: Version, Status: status, DatabasePath: c.Store.Path(), DataDirectory: c.Cfg.DataDir,
+		ActiveTasks: c.Engine.ActiveCount(), PendingApprovals: len(pending), ToolsRegistered: len(c.Registry.List()),
+		ModelConfigured: len(models) > 0, ASRConfigured: voiceReady, StartedAt: c.startedAt,
+	}
+}

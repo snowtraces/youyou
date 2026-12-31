@@ -1,0 +1,354 @@
+package planner
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	event "github.com/snowtraces/youyou/internal/bus"
+	"github.com/snowtraces/youyou/internal/credential"
+	"github.com/snowtraces/youyou/internal/memory"
+	"github.com/snowtraces/youyou/internal/modelconfig"
+	"github.com/snowtraces/youyou/internal/security"
+	"github.com/snowtraces/youyou/internal/storage"
+	"github.com/snowtraces/youyou/internal/task"
+	"github.com/snowtraces/youyou/internal/tool"
+	"github.com/snowtraces/youyou/internal/tool/filesystem"
+	"github.com/snowtraces/youyou/internal/tool/websearch"
+	"github.com/snowtraces/youyou/pkg/types"
+)
+
+type plannerFixture struct {
+	store  *storage.Store
+	mem    *memory.Service
+	models *modelconfig.Service
+	reg    *tool.Registry
+}
+
+func newFixture(t *testing.T) *plannerFixture {
+	t.Helper()
+	root := t.TempDir()
+	store, err := storage.Open(filepath.Join(t.TempDir(), "planner.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	sec, err := security.NewService(security.Policy{Workspace: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := tool.NewRegistry()
+	for _, adapter := range filesystem.NewAll(sec) {
+		if err := reg.Register(adapter); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := reg.Register(websearch.New()); err != nil {
+		t.Fatal(err)
+	}
+	mem := memory.NewService(store, event.NewBus())
+	models := modelconfig.NewService(store, credential.NewMemoryStore())
+	return &plannerFixture{store: store, mem: mem, models: models, reg: reg}
+}
+
+func TestOfflineDeterministicPlansAndMemory(t *testing.T) {
+	f := newFixture(t)
+	p := New(f.models, f.mem, f.reg, "Hi", filepath.Join(t.TempDir(), "workspaces"))
+	ctx := context.Background()
+
+	out, err := p.Plan(ctx, task.PlanRequest{Task: &types.Task{ID: "t1", Title: "read", Description: `/tool filesystem.read {"path":"README.md"}`}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Plan.Steps) != 1 || out.Plan.Steps[0].Tool != "filesystem.read" || out.Plan.Steps[0].Input["path"] != "README.md" {
+		t.Fatalf("/tool plan = %+v", out.Plan)
+	}
+	if _, err := p.Plan(ctx, task.PlanRequest{Task: &types.Task{Description: `/tool filesystem.read {bad json}`}}); err == nil {
+		t.Fatal("invalid /tool JSON should fail")
+	}
+	cases := []struct {
+		input string
+		tool  string
+		key   string
+		value string
+	}{
+		{"读取文件 README.md", "filesystem.read", "path", "README.md"},
+		{"查看目录 .", "filesystem.list", "path", "."},
+		{"在 src 中搜索 TODO", "filesystem.search", "query", "TODO"},
+		{"在网上搜索 Go 1.26 新特性", "web.search", "query", "Go 1.26 新特性"},
+		{"web search Go modules", "web.search", "query", "Go modules"},
+		{"执行命令 Get-ChildItem -Force", "powershell.run", "command", "Get-ChildItem -Force"},
+	}
+	for _, tc := range cases {
+		out, err := p.Plan(ctx, task.PlanRequest{Task: &types.Task{Description: tc.input}})
+		if err != nil || out.Plan == nil || len(out.Plan.Steps) != 1 {
+			t.Fatalf("%q -> %+v err=%v", tc.input, out, err)
+		}
+		step := out.Plan.Steps[0]
+		if step.Tool != tc.tool || step.Input[tc.key] != tc.value {
+			t.Fatalf("%q -> step=%+v", tc.input, step)
+		}
+	}
+	remembered, err := p.Plan(ctx, task.PlanRequest{Task: &types.Task{ID: "t2", ConversationID: "conv-1", Description: "记住：我的后端主要使用 Java 和 Go"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if remembered.DirectResponse != "已记住：我的后端主要使用 Java 和 Go" {
+		t.Fatalf("remember response = %q", remembered.DirectResponse)
+	}
+	memList, _ := f.mem.Search(types.MemoryFilter{Query: "Java"})
+	if len(memList) != 1 || memList[0].SourceType != "conversation" || memList[0].SourceID != "conv-1" {
+		t.Fatalf("remembered memory = %+v", memList)
+	}
+	help, err := p.Plan(ctx, task.PlanRequest{Task: &types.Task{Description: "你好，帮我随便聊聊"}})
+	if err != nil || !strings.Contains(help.DirectResponse, "还没有配置模型") {
+		t.Fatalf("offline help = %+v err=%v", help, err)
+	}
+}
+
+func TestModelPlannerInjectsToolsMemoryAndFinalizes(t *testing.T) {
+	f := newFixture(t)
+	if _, err := f.mem.Create(types.MemoryInput{
+		MemoryType: types.MemoryUser, Title: "回答偏好", Content: "我的偏好是用中文并给出简洁结论",
+		SourceType: "manual", Importance: 5,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	requests := make([]map[string]any, 0)
+	authHeaders := make([]string, 0)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		mu.Lock()
+		requests = append(requests, body)
+		authHeaders = append(authHeaders, r.Header.Get("Authorization"))
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		messages, _ := body["messages"].([]any)
+		system := ""
+		if len(messages) > 0 {
+			if first, ok := messages[0].(map[string]any); ok {
+				system, _ = first["content"].(string)
+			}
+		}
+		content := `{"goal":"分析项目","steps":[{"title":"读取说明","type":"tool","tool":"filesystem.read","input":{"path":"README.md"}}]}`
+		if strings.Contains(system, "结果整理器") {
+			content = "根据读取结果，项目说明已完成。"
+		} else if strings.Contains(system, "坏输出") {
+			content = `{"not valid`
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id": "cmpl-1", "object": "chat.completion", "model": "test-model",
+			"choices": []any{map[string]any{"index": 0, "message": map[string]any{"role": "assistant", "content": content}, "finish_reason": "stop"}},
+		})
+	}))
+	defer server.Close()
+	cfg, err := f.models.Save(types.ModelConfigInput{
+		Name: "test", Provider: "openai-compatible", BaseURL: server.URL + "/v1", Model: "test-model",
+		APIKey: "sk-planner-test", IsDefault: true, Temperature: 0.1, MaxTokens: 512,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = cfg
+	p := New(f.models, f.mem, f.reg, "Hi", filepath.Join(t.TempDir(), "workspaces"))
+	taskObj := &types.Task{ID: "task-model", Title: "分析项目", Description: "请阅读 README 并告诉我项目是做什么的", Workspace: `D:\Workbench\Hi`}
+	out, err := p.Plan(context.Background(), task.PlanRequest{Task: taskObj})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Plan == nil || len(out.Plan.Steps) != 1 || out.Plan.Steps[0].Tool != "filesystem.read" {
+		t.Fatalf("model plan = %+v", out)
+	}
+	final, err := p.Finalize(context.Background(), task.FinalizeRequest{
+		Task: taskObj,
+		Steps: []types.TaskStep{
+			{Title: "读取说明", ToolName: "filesystem.read", Status: types.StepCompleted, Output: map[string]any{"output": "这是一个本地 Agent 项目"}},
+			{Title: "联网搜索", ToolName: "web.search", Status: types.StepCompleted, Output: map[string]any{"output": "搜索成功：1 条结果（bing）。\n\n1. 标题：国务院通知\n链接：https://example.com/official-notice"}},
+		},
+	})
+	if err != nil || !strings.Contains(final, "项目说明") {
+		t.Fatalf("finalize = %q err=%v", final, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(requests) != 2 || authHeaders[0] != "Bearer sk-planner-test" || authHeaders[1] != "Bearer sk-planner-test" {
+		t.Fatalf("requests=%d auth=%v", len(requests), authHeaders)
+	}
+	raw, _ := json.Marshal(requests[0])
+	if !strings.Contains(string(raw), "filesystem.read") || !strings.Contains(string(raw), "简洁结论") ||
+		!strings.Contains(string(raw), "当前工作区") || !strings.Contains(string(raw), `D:\\Workbench\\Hi`) ||
+		!strings.Contains(string(raw), "不要根据用户名、主目录或工作区文本拼接或重构绝对路径") ||
+		!strings.Contains(string(raw), "不要自行追加") || !strings.Contains(string(raw), "不要重复原查询") ||
+		!strings.Contains(string(raw), "官方/官网/政府/教育考试院/权威") {
+		t.Fatalf("planner prompt missing tools or memory: %s", raw)
+	}
+	rawFinal, _ := json.Marshal(requests[1])
+	if !strings.Contains(string(rawFinal), "不可信") || !strings.Contains(string(rawFinal), "本地 Agent 项目") ||
+		!strings.Contains(string(rawFinal), "已经找到搜索结果") || !strings.Contains(string(rawFinal), "读取失败") ||
+		!strings.Contains(string(rawFinal), "国务院通知") || !strings.Contains(string(rawFinal), "https://example.com/official-notice") ||
+		!strings.Contains(string(rawFinal), "不要因为来源不是") || !strings.Contains(string(rawFinal), "相关性") ||
+		!strings.Contains(string(rawFinal), "结果不匹配") || !strings.Contains(string(rawFinal), "已丢弃") {
+		t.Fatalf("finalize prompt missing safety or outputs: %s", rawFinal)
+	}
+}
+
+func TestModelPlannerRetriesInvalidJSON(t *testing.T) {
+	f := newFixture(t)
+	var mu sync.Mutex
+	requestCount := 0
+	var retryMessages []any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		mu.Lock()
+		requestCount++
+		attempt := requestCount
+		if attempt == 2 {
+			retryMessages, _ = body["messages"].([]any)
+		}
+		mu.Unlock()
+
+		content := `{"goal":,}`
+		if attempt == 2 {
+			content = `{"goal":"读取说明","steps":[{"title":"读取 README","type":"tool","tool":"filesystem.read","input":{"path":"README.md"}}]}`
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id": "cmpl-retry", "object": "chat.completion", "model": "test-model",
+			"choices": []any{map[string]any{
+				"index": 0, "message": map[string]any{"role": "assistant", "content": content},
+				"finish_reason": "stop",
+			}},
+		})
+	}))
+	defer server.Close()
+	if _, err := f.models.Save(types.ModelConfigInput{
+		Name: "retry-test", Provider: "openai-compatible", BaseURL: server.URL + "/v1", Model: "test-model",
+		APIKey: "sk-retry-test", IsDefault: true, Temperature: 0.1, MaxTokens: 512,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	p := New(f.models, f.mem, f.reg, "Hi", filepath.Join(t.TempDir(), "workspaces"))
+	out, err := p.Plan(context.Background(), task.PlanRequest{Task: &types.Task{
+		ID: "retry-task", Title: "读取说明", Description: "读取 README 并总结",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Plan == nil || len(out.Plan.Steps) != 1 || out.Plan.Steps[0].Tool != "filesystem.read" {
+		t.Fatalf("retried plan = %+v", out)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if requestCount != 2 {
+		t.Fatalf("model request count = %d, want 2", requestCount)
+	}
+	if len(retryMessages) != 4 {
+		t.Fatalf("retry messages = %d, want original messages plus correction", len(retryMessages))
+	}
+	retryPrompt, _ := retryMessages[3].(map[string]any)["content"].(string)
+	if !strings.Contains(retryPrompt, "不是合法 JSON") || !strings.Contains(retryPrompt, "完整且合法") {
+		t.Fatalf("retry prompt does not explain the invalid JSON: %q", retryPrompt)
+	}
+}
+
+func TestProjectScopeFallsBackForManagedDefaultWorkspaces(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "workspaces")
+	p := New(nil, nil, nil, "Hi", root)
+	managed := filepath.Join(root, "conv_abc")
+	if got := p.projectScope(&types.Task{Workspace: managed}); got != "Hi" {
+		t.Fatalf("managed default workspace project scope = %q, want fallback Hi", got)
+	}
+	if got := p.projectScope(&types.Task{Workspace: filepath.Join(t.TempDir(), "notes")}); got != "notes" {
+		t.Fatalf("selected workspace project scope = %q, want notes", got)
+	}
+	if got := p.projectScope(&types.Task{}); got != "Hi" {
+		t.Fatalf("empty workspace project scope = %q, want fallback Hi", got)
+	}
+}
+
+func TestModelPlannerIncludesConversationHistoryAndSkipsCurrentTask(t *testing.T) {
+	f := newFixture(t)
+	var mu sync.Mutex
+	var capturedBody map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		mu.Lock()
+		capturedBody = body
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id": "cmpl-ctx", "object": "chat.completion", "model": "test-model",
+			"choices": []any{map[string]any{
+				"index":         0,
+				"message":       map[string]any{"role": "assistant", "content": `{"goal":"解释失败原因","steps":[],"direct_response":"因为模型不可用。"}`},
+				"finish_reason": "stop",
+			}},
+		})
+	}))
+	defer server.Close()
+	if _, err := f.models.Save(types.ModelConfigInput{
+		Name: "ctx-test", Provider: "openai-compatible", BaseURL: server.URL + "/v1", Model: "test-model",
+		APIKey: "sk-ctx-test", IsDefault: true, Temperature: 0.1, MaxTokens: 512,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p := New(f.models, f.mem, f.reg, "Hi", filepath.Join(t.TempDir(), "workspaces"))
+	taskObj := &types.Task{ID: "task-2", ConversationID: "conv-1", Title: "为什么", Description: "为什么", Workspace: `D:\Workbench\Hi`}
+	history := []types.Message{
+		{ID: "m1", ConversationID: "conv-1", Role: "user", Content: "调用codex，做当前项目审查", TaskID: "task-1"},
+		{ID: "m2", ConversationID: "conv-1", Role: "assistant", Content: "任务执行失败：gpt-6-luna model_not_found", TaskID: "task-1"},
+		{ID: "m3", ConversationID: "conv-1", Role: "user", Content: "为什么", TaskID: "task-2"},
+	}
+	out, err := p.Plan(context.Background(), task.PlanRequest{Task: taskObj, Messages: history})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.DirectResponse != "因为模型不可用。" {
+		t.Fatalf("direct response = %q", out.DirectResponse)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	msgs, _ := capturedBody["messages"].([]any)
+	if len(msgs) != 2 {
+		t.Fatalf("messages len = %d", len(msgs))
+	}
+	userMsg, _ := msgs[1].(map[string]any)["content"].(string)
+	if !strings.Contains(userMsg, "当前对话历史") {
+		t.Fatalf("user prompt missing history header: %s", userMsg)
+	}
+	if !strings.Contains(userMsg, "调用codex，做当前项目审查") || !strings.Contains(userMsg, "gpt-6-luna model_not_found") {
+		t.Fatalf("user prompt missing prior turns: %s", userMsg)
+	}
+	// Current task message should not be duplicated inside history section.
+	parts := strings.SplitN(userMsg, "当前对话历史", 2)
+	if len(parts) == 2 && strings.Contains(parts[1], "[用户] 为什么") {
+		t.Fatalf("history section should skip current task message: %s", parts[1])
+	}
+}
+
+func TestFormatConversationHistoryRespectsLimitsAndOrder(t *testing.T) {
+	msgs := []types.Message{
+		{Role: "user", Content: "第一条", TaskID: "t1"},
+		{Role: "assistant", Content: "第二条", TaskID: "t1"},
+		{Role: "user", Content: "第三条", TaskID: "t2"},
+		{Role: "assistant", Content: "第四条", TaskID: "t2"},
+		{Role: "user", Content: "当前消息", TaskID: "t3"},
+	}
+	got := formatConversationHistory(msgs, "t3", 2, 1000)
+	want := "[用户] 第三条\n[助手] 第四条"
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}

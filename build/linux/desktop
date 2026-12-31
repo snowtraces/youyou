@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Name=YOUYOU
+Comment=Local-first personal AI agent workbench
+# The Exec line includes %u to pass the URL to the application
+Exec=/usr/local/bin/YOUYOU.exe %u
+Terminal=false
+Type=Application
+Icon=YOUYOU.exe
+Categories=Utility;
+StartupWMClass=YOUYOU.exe
+
+ 

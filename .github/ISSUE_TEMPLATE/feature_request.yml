@@ -1,0 +1,41 @@
+name: 功能建议
+description: 提出新的使用场景、改进或路线图建议
+title: "[Feature]: "
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 使用场景与问题
+      description: 你正在完成什么任务？现在的限制是什么？
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望的解决方式
+      description: 描述用户可见的行为、边界和验收标准
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 已考虑的替代方案
+      description: 可留空；但请说明是否可通过现有工具或配置实现
+  - type: dropdown
+    id: area
+    attributes:
+      label: 相关领域
+      options:
+        - 桌面界面或交互
+        - 任务与工具
+        - 模型、记忆或语音
+        - Gateway / 远程接入
+        - 构建、分发或文档
+        - 其他
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: 补充信息
+      description: 原型、参考资料、安全影响或你愿意提交 PR 的范围

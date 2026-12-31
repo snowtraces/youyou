@@ -1,0 +1,17 @@
+{
+	"fixed": {
+		"file_version": "1.0.0",
+		"product_version": "1.0.0"
+	},
+	"info": {
+		"0409": {
+			"FileVersion": "1.0.0",
+			"ProductVersion": "1.0.0",
+			"CompanyName": "YOUYOU",
+			"FileDescription": "呦呦 YOUYOU — 本地 AI Agent 工作台",
+			"LegalCopyright": "© 2026, YOUYOU",
+			"ProductName": "呦呦 YOUYOU",
+			"Comments": "有所呼，应有所应。始于鹿鸣，终于行动。"
+		}
+	}
+}

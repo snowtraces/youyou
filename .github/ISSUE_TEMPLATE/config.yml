@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 阅读文档
+    url: https://github.com/snowtraces/youyou/blob/main/docs/README.md
+    about: 先查看快速开始、API、语音与验证记录
+  - name: 私下报告安全问题
+    url: https://github.com/snowtraces/youyou/security/advisories/new
+    about: 不要在公开 Issue 中披露未修复漏洞、密钥或用户数据

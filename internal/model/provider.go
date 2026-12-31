@@ -1,0 +1,202 @@
+// Package model implements the replaceable model gateway described in
+// docs/TDD.md section 4.4: a provider-agnostic chat contract, an
+// OpenAI-compatible HTTP/SSE client and a policy-driven model router.
+//
+// The package performs no persistence. API keys are supplied by the caller,
+// either on OpenAIConfig or per request through ChatRequest.APIKey, and are
+// only placed in the Authorization header of outbound requests.
+package model
+
+import (
+	"context"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+const maxErrorDetailBytes = 2048
+
+// Provider is the contract every model backend implements. Consumers depend
+// on this interface rather than on OpenAIClient so the gateway can be replaced
+// without touching callers.
+type Provider interface {
+	// Chat performs a single, non-streaming chat completion.
+	Chat(ctx context.Context, req ChatRequest) (*ChatResponse, error)
+	// Stream starts a streaming chat completion. The returned channel is
+	// closed when the stream ends. Errors that happen before streaming starts
+	// are returned synchronously; errors after that arrive as a final
+	// ChatChunk with Error set, followed by the channel closing.
+	Stream(ctx context.Context, req ChatRequest) (<-chan ChatChunk, error)
+}
+
+// ModelProvider is an alias for Provider kept for the TDD 4.4 name.
+type ModelProvider = Provider
+
+// Role identifies the author of a chat message.
+type Role string
+
+const (
+	RoleSystem    Role = "system"
+	RoleDeveloper Role = "developer"
+	RoleUser      Role = "user"
+	RoleAssistant Role = "assistant"
+	RoleTool      Role = "tool"
+)
+
+// Message is one entry of the chat history sent to an OpenAI-compatible
+// endpoint. Tool call messages are optional: an assistant message may carry
+// ToolCalls (with empty Content), and a following tool message carries the
+// ToolCallID it answers.
+type Message struct {
+	Role       Role       `json:"role"`
+	Content    string     `json:"content"`
+	Name       string     `json:"name,omitempty"`
+	ToolCallID string     `json:"tool_call_id,omitempty"`
+	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
+}
+
+// ToolCall is a function call requested by the model in a chat response or
+// referenced by an assistant message in the request history.
+type ToolCall struct {
+	ID       string       `json:"id"`
+	Type     string       `json:"type"`
+	Function FunctionCall `json:"function"`
+}
+
+// FunctionCall carries a tool name and its JSON-encoded arguments.
+type FunctionCall struct {
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
+}
+
+// ToolCallDelta is one incremental tool-call fragment from a streaming
+// response. Fragments are correlated by Index; ID, Type and Function.Name are
+// normally present only on the first fragment of each call, while
+// Function.Arguments carries successive pieces of the JSON arguments text.
+type ToolCallDelta struct {
+	Index    int          `json:"index"`
+	ID       string       `json:"id,omitempty"`
+	Type     string       `json:"type,omitempty"`
+	Function FunctionCall `json:"function"`
+}
+
+// Tool is a function tool offered to the model.
+type Tool struct {
+	Type     string             `json:"type"`
+	Function FunctionDefinition `json:"function"`
+}
+
+// FunctionDefinition describes a function tool using JSON Schema.
+type FunctionDefinition struct {
+	Name        string         `json:"name"`
+	Description string         `json:"description,omitempty"`
+	Parameters  map[string]any `json:"parameters,omitempty"`
+}
+
+// ChatRequest is the provider-agnostic completion request. Timeout and APIKey
+// are transport options and are never sent to the model server.
+type ChatRequest struct {
+	Model       string    `json:"model,omitempty"`
+	Messages    []Message `json:"messages"`
+	Temperature *float64  `json:"temperature,omitempty"`
+	MaxTokens   int       `json:"max_tokens,omitempty"`
+	Tools       []Tool    `json:"tools,omitempty"`
+	// ToolChoice is passed through unchanged: "auto", "none", "required" or a
+	// provider-specific object.
+	ToolChoice any `json:"tool_choice,omitempty"`
+
+	// Timeout overrides OpenAIConfig.Timeout for this call. Zero uses the
+	// provider default; a negative value disables the timeout.
+	Timeout time.Duration `json:"-"`
+	// APIKey overrides OpenAIConfig.APIKey when non-empty.
+	APIKey string `json:"-"`
+}
+
+// Usage reports token counts for one completion.
+type Usage struct {
+	PromptTokens     int `json:"prompt_tokens"`
+	CompletionTokens int `json:"completion_tokens"`
+	TotalTokens      int `json:"total_tokens"`
+}
+
+// ChatResponse is the first choice of a non-streaming chat completion.
+type ChatResponse struct {
+	ID           string     `json:"id,omitempty"`
+	Model        string     `json:"model,omitempty"`
+	Content      string     `json:"content"`
+	FinishReason string     `json:"finish_reason"`
+	ToolCalls    []ToolCall `json:"tool_calls,omitempty"`
+	Usage        *Usage     `json:"usage,omitempty"`
+}
+
+// ChatChunk is one increment of a streaming chat completion.
+//
+// Delta is the incremental content text, ToolCalls holds incremental tool-call
+// fragments, FinishReason is set on the final choice chunk, and Usage is set
+// when the server reports token usage (normally a trailing chunk with no
+// choices). Error is non-nil on the final chunk when the stream failed after
+// it had started; the chunk channel is closed afterwards.
+//
+// Callers must keep reading the channel until it is closed (or cancel ctx) so
+// that the producer goroutine can finish.
+type ChatChunk struct {
+	ID           string          `json:"id,omitempty"`
+	Model        string          `json:"model,omitempty"`
+	Delta        string          `json:"delta,omitempty"`
+	ToolCalls    []ToolCallDelta `json:"tool_calls,omitempty"`
+	FinishReason string          `json:"finish_reason,omitempty"`
+	Usage        *Usage          `json:"usage,omitempty"`
+	Error        error           `json:"-"`
+}
+
+// APIError describes an error reported by an OpenAI-compatible server. It is
+// returned for non-2xx HTTP responses and for error envelopes delivered inside
+// an otherwise successful (HTTP 200) response; in the latter case StatusCode
+// is zero. Message is the provider's human-readable message when the body
+// could be parsed, and Body holds the (bounded) raw response body.
+type APIError struct {
+	Operation  string
+	StatusCode int
+	Status     string
+	Message    string
+	Body       string
+}
+
+func (e *APIError) Error() string {
+	var b strings.Builder
+	b.WriteString("model: openai-compatible")
+	if e.Operation != "" {
+		b.WriteString(" ")
+		b.WriteString(e.Operation)
+	}
+	if e.StatusCode > 0 {
+		b.WriteString(": HTTP ")
+		if e.Status != "" {
+			b.WriteString(e.Status)
+		} else {
+			b.WriteString(strconv.Itoa(e.StatusCode))
+		}
+	}
+	detail := strings.TrimSpace(e.Message)
+	if detail == "" {
+		detail = strings.TrimSpace(e.Body)
+	}
+	if detail != "" {
+		b.WriteString(": ")
+		b.WriteString(truncateText(detail, maxErrorDetailBytes))
+	}
+	return b.String()
+}
+
+// truncateText limits s to max bytes without splitting a UTF-8 rune.
+func truncateText(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	cut := s[:max]
+	for len(cut) > 0 && !utf8.ValidString(cut) {
+		cut = cut[:len(cut)-1]
+	}
+	return cut + "..."
+}

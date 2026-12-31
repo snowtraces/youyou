@@ -1,0 +1,66 @@
+name: 缺陷报告
+description: 报告可复现的功能、构建或文档问题
+title: "[Bug]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！提交前请搜索已有 Issue，并移除 API Key、Gateway 令牌、真实任务内容、用户名和本机路径。
+        安全问题请通过仓库的 Security Advisories 私下报告，不要发在这里。
+  - type: input
+    id: version
+    attributes:
+      label: 版本或提交
+      description: "`YOUYOU.exe version` 的输出，或 Git commit SHA"
+      placeholder: "例如 1.0.0-mvp / 85e39f6"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: 问题领域
+      options:
+        - 桌面界面或交互
+        - 任务规划与执行
+        - 工具（文件、Shell、Codex/DSH、MCP、搜索）
+        - 模型、记忆或语音
+        - Agent Gateway 或数据工具
+        - 构建、安装或文档
+        - 其他
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: 环境
+      description: Windows 版本、运行模式，以及相关 Go / Node / Wails 版本
+      placeholder: "Windows 11 24H2 x64；桌面模式；Go 1.26.4；Node 22.12"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 从干净状态开始的最小操作序列；如果涉及任务，请脱敏后提供提示词与关键步骤
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望行为
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际行为与日志
+      description: 请粘贴脱敏后的错误消息、截图或日志片段
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 我已搜索现有 Issue，且内容不含密钥、令牌或真实用户数据。
+          required: true

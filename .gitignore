@@ -1,0 +1,32 @@
+# Local development and Wails work directories
+.task/
+.smoke/
+.wails/
+.worktrees/
+bin/
+
+# Build, dependency and generated output
+node_modules/
+dist/
+frontend/dist/
+frontend/node_modules/
+frontend/public/wails/
+coverage/
+*.test
+*.tmp
+
+# Local configuration and data
+.env
+.env.*
+!.env.example
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.log
+
+# IDE and operating-system files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
