@@ -3,7 +3,13 @@
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 的组织方式；
 日期使用本地日期，版本号在产品发布前随 `main` 演进。
 
-## [Unreleased]
+## [0.1.0] - 2026-12-31
+
+首个公开版本。Windows x64 单文件发行版包含桌面工作台、Agent Gateway 与数据维护模式。
+
+### Added
+
+- 发布流程、版本一致性检查与单文件发布产物校验；版本资源与 CLI/健康检查统一为 `0.1.0`。
 
 ### Changed
 
@@ -29,7 +35,7 @@
 
 - 补充 `CONTRIBUTING.md`、`SECURITY.md`、Issue/PR 模板与 Windows CI。
 
-## 开发里程碑（`1.0.0-mvp` 之前）
+## 开发里程碑（`0.1.0` 之前）
 
 ### V1.5 — 会话工作区与输入行为
 

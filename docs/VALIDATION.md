@@ -21,15 +21,24 @@
 | Go 格式检查 | 对跟踪的 `*.go` 运行 `gofmt -l` | 无输出 |
 | 生产依赖审计 | `npm audit --omit=dev --registry=https://registry.npmjs.org` | 0 vulnerabilities |
 | Wails 桌面构建 | `pwsh -ExecutionPolicy Bypass -File .\scripts\build.ps1` | 通过，产出 `bin\YOUYOU.exe` |
+| 0.1.0 发布构建 | `pwsh -ExecutionPolicy Bypass -File .\scripts\build-release.ps1 -Version 0.1.0` | 通过，产出 `dist\youyou-v0.1.0-windows-amd64.exe` |
 
 `scripts/test.ps1` 需要已安装的依赖；CI 在 Windows runner 上先执行 `npm ci` 再运行同一脚本。
 本机使用区域镜像时，`npm audit` 的审计端点可能未实现；请用官方 registry 重试后再记录结果。
 
 ### 构建说明
 
-2026-12-31 在本机执行 `scripts/build.ps1` 通过，脚本完成绑定生成、前端构建与单可执行文件
-打包；`bin\YOUYOU.exe version` 输出 `呦呦 YOUYOU 1.0.0-mvp`。Windows 发布物未签名，因此
-“构建成功”不等于已通过代码签名或安装器验证。
+2026-12-31 在本机执行 `scripts/build.ps1` 与 `scripts/build-release.ps1 -Version 0.1.0` 均通过。
+发布脚本先运行完整测试、`go vet` 与 `gofmt` 检查，再由 Wails 生成绑定、前端与 Windows 版本资源，
+得到单个可执行文件 `dist\youyou-v0.1.0-windows-amd64.exe`：
+
+- 大小：`22,232,576 B`
+- SHA-256：`982CEE1E500ABADF8AD6D1FD67DF0CDCC659A87A02B612D60FBACA11612458EE`
+- CLI `version`：`呦呦 YOUYOU 0.1.0`
+- Windows 文件资源：`FileVersion=0.1.0`、`ProductVersion=0.1.0`
+- 构建参数包含 `-tags production -trimpath`，并通过 `-X github.com/snowtraces/youyou/internal/app.Version=0.1.0` 注入版本
+
+Windows 发布物未签名，因此“构建成功”不等于已通过代码签名或安装器验证。
 
 ## 覆盖范围
 

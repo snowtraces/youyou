@@ -42,7 +42,9 @@ import (
 	"github.com/snowtraces/youyou/pkg/types"
 )
 
-const Version = "1.0.0-mvp"
+// Version is the application version. Release builds may override it through
+// -ldflags "-X github.com/snowtraces/youyou/internal/app.Version=0.1.0".
+var Version = "0.1.0"
 
 type Config struct {
 	DataDir       string

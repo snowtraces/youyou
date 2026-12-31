@@ -12,7 +12,7 @@ body:
     attributes:
       label: 版本或提交
       description: "`YOUYOU.exe version` 的输出，或 Git commit SHA"
-      placeholder: "例如 1.0.0-mvp / 85e39f6"
+      placeholder: "例如 0.1.0 / 71a98d1"
     validations:
       required: true
   - type: dropdown

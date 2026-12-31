@@ -17,7 +17,7 @@
         PackageDisplayName="YOUYOU"
         PublisherName="CN=YOUYOU"
         PublisherDisplayName="YOUYOU"
-        Version="1.0.0.0"
+        Version="0.1.0.0"
         PackageDescription="Local-first personal AI agent workbench">
         <Capabilities>
             <Capability Name="runFullTrust" />

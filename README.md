@@ -5,6 +5,7 @@
 **Windows 本地优先的个人 AI Agent 工作台** — 用 Go Runtime 驱动持久化任务，以 Wails 3 + React 提供桌面界面。
 
 [![CI](https://github.com/snowtraces/youyou/actions/workflows/ci.yml/badge.svg)](https://github.com/snowtraces/youyou/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/snowtraces/youyou?label=release)](https://github.com/snowtraces/youyou/releases/latest)
 [![License](https://img.shields.io/github/license/snowtraces/youyou)](LICENSE)
 [![Go](https://img.shields.io/badge/Go-1.26%2B-00ADD8?logo=go&logoColor=white)](https://go.dev/)
 [![Wails](https://img.shields.io/badge/Wails-3.1.0-DF0000)](https://v3.wails.io/)
@@ -20,7 +21,7 @@
 托盘中继续执行。记忆、定时任务、本地语音、外部 Codex/DSH、MCP 工具和桌面通知共享
 同一套 SQLite 数据与安全边界。
 
-> **项目状态：** 当前为 `1.0.0-mvp`，仅支持并验证 Windows 10/11 x64。Browser 自动化、
+> **项目状态：** 当前为 `0.1.0`，仅支持并验证 Windows 10/11 x64。Browser 自动化、
 > Windows UI Automation 与 Android 客户端尚未实现，详见[已知边界](#已知边界)。
 
 ## 核心能力
@@ -46,6 +47,15 @@
 
 ## 快速开始
 
+### 下载并运行（推荐）
+
+从 [GitHub Releases](https://github.com/snowtraces/youyou/releases/latest) 下载
+`youyou-v0.1.0-windows-amd64.exe`，可重命名为 `YOUYOU.exe`，然后双击运行。发布包未做
+代码签名，Windows SmartScreen 可能提示“无法识别的应用”，请先核对发布页的 SHA-256；
+发布页也提供版本说明与校验值。
+
+### 从源码构建
+
 ```powershell
 git clone https://github.com/snowtraces/youyou.git
 cd youyou
@@ -53,7 +63,7 @@ pwsh -ExecutionPolicy Bypass -File .\scripts\build.ps1
 .\bin\YOUYOU.exe
 ```
 
-构建产物为单个 `bin\YOUYOU.exe`。首次启动后：
+构建产物为单个 `bin\YOUYOU.exe`。无论是下载的发布包还是本地构建，首次启动后：
 
 1. 打开「设置 → 模型」，添加任意 OpenAI 兼容端点，保存并测试。
 2. 在对话页顶部选择工作区文件夹。未选择时使用 `~/.youyou/workspace/<会话 id>`；内置文件工具的权限限定在当前任务工作区及额外授权目录内。
@@ -219,6 +229,7 @@ npm run preview
 | [CONTRIBUTING.md](CONTRIBUTING.md) | 开发环境、代码规范、提交与 PR 流程 |
 | [SECURITY.md](SECURITY.md) | 漏洞报告与安全模型 |
 | [CHANGELOG.md](CHANGELOG.md) | 版本与重要变更记录 |
+| [docs/release.md](docs/release.md) | 版本一致性、质量门禁、发布构建与 GitHub Release 流程 |
 | [docs/VALIDATION.md](docs/VALIDATION.md) | 验证范围、命令与未覆盖项 |
 | [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) | 第三方归属与许可说明 |
 
