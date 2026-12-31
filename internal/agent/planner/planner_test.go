@@ -529,3 +529,83 @@ func TestContinueRejectsAmbiguousCompletionResponses(t *testing.T) {
 		t.Fatalf("expected one retry after invalid continuation output, got %d calls", call)
 	}
 }
+
+func TestRepairRetriesTransientFailureWithCompactContextAndLocalFallback(t *testing.T) {
+	f := newFixture(t)
+	var mu sync.Mutex
+	calls := 0
+	requests := make([][]byte, 0)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		raw, _ := json.Marshal(body)
+		mu.Lock()
+		calls++
+		attempt := calls
+		requests = append(requests, raw)
+		mu.Unlock()
+		if attempt == 1 {
+			http.Error(w, "temporary upstream timeout", http.StatusGatewayTimeout)
+			return
+		}
+		content := `{"goal":"改用本地计算","steps":[{"title":"用本地脚本计算派生指标","type":"tool","tool":"powershell.run","input":{"command":"1+1"}}]}`
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id": "cmpl-repair-retry", "object": "chat.completion", "model": "test-model",
+			"choices": []any{map[string]any{
+				"index": 0, "message": map[string]any{"role": "assistant", "content": content}, "finish_reason": "stop",
+			}},
+		})
+	}))
+	defer server.Close()
+	if _, err := f.models.Save(types.ModelConfigInput{
+		Name: "test", Provider: "openai-compatible", BaseURL: server.URL + "/v1", Model: "test-model",
+		APIKey: "sk-planner-test", IsDefault: true, Temperature: 0.1, MaxTokens: 512,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p := New(f.models, f.mem, f.reg, "Hi", filepath.Join(t.TempDir(), "workspaces"))
+	completed := make([]types.TaskStep, 0, 12)
+	for i := 0; i < 12; i++ {
+		completed = append(completed, types.TaskStep{
+			ID: "step-" + string(rune('a'+i)), Title: "已完成步骤", ToolName: "web.fetch",
+			Status: types.StepCompleted, Output: map[string]any{"output": strings.Repeat("很长的已读网页内容", 300)},
+		})
+	}
+	failed := types.TaskStep{
+		ID: "failed-codex-step", Title: "计算派生指标", ToolName: "codex.delegate", Status: types.StepFailed,
+		Input: map[string]any{"prompt": "只做算术校验"}, ErrorMessage: "The 'gpt-6-luna' model is not supported",
+	}
+	out, err := p.Repair(context.Background(), task.FailureAnalysisRequest{
+		Task: &types.Task{
+			ID: "task-repair", Title: "汇总人口变化", Description: "汇总最近5年人口变化", Workspace: `D:\Workbench\Hi`,
+			Plan: &types.Plan{Goal: "生成信息图", Deliverable: &types.Deliverable{Path: "report.html", Requirements: []string{"真实数据"}}},
+		},
+		FailedStep: failed, Error: failed.ErrorMessage, CompletedSteps: completed,
+		RemainingSteps: []types.TaskStep{failed}, SupersededSteps: []types.PlanStep{{Title: "写报告", Tool: "filesystem.write"}},
+		RepairRound: 2, MaxRepairRounds: 2,
+	})
+	if err != nil {
+		t.Fatalf("Repair should retry the transient 504 and succeed: %v", err)
+	}
+	if out.Plan == nil || len(out.Plan.Steps) != 1 || out.Plan.Steps[0].Tool != "powershell.run" {
+		t.Fatalf("repair did not propose a local fallback: %+v", out)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if calls != 2 {
+		t.Fatalf("repair model calls = %d, want 2 (initial + one retry)", calls)
+	}
+	rawRequest := string(requests[1])
+	if len(rawRequest) >= 25000 {
+		t.Fatalf("repair request is still too large (%d bytes) and likely to time out", len(rawRequest))
+	}
+	if strings.Contains(rawRequest, strings.Repeat("很长的已读网页内容", 100)) {
+		t.Fatalf("completed step output was not compacted for repair planning")
+	}
+	for _, want := range []string{"codex.delegate", "不要原样重试", "powershell.run", "原交付物契约"} {
+		if !strings.Contains(rawRequest, want) {
+			t.Fatalf("repair prompt missing %q", want)
+		}
+	}
+}

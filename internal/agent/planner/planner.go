@@ -149,8 +149,15 @@ func (p *Planner) Repair(ctx context.Context, req task.FailureAnalysisRequest) (
 		Error  string         `json:"error,omitempty"`
 	}
 	completed := make([]stepContext, 0, len(req.CompletedSteps))
-	for _, step := range req.CompletedSteps {
-		completed = append(completed, stepContext{Title: step.Title, Tool: step.ToolName, Input: step.Input, Output: truncateText(extractStepOutput(step.Output), 1200)})
+	for i, step := range req.CompletedSteps {
+		// Repair plans only need a compact reminder of completed steps; dumping
+		// every full page output made the request large enough to hit model
+		// gateway timeouts. Keep the most recent outputs a little longer.
+		outputLimit := 250
+		if i >= len(req.CompletedSteps)-4 {
+			outputLimit = 700
+		}
+		completed = append(completed, stepContext{Title: step.Title, Tool: step.ToolName, Input: step.Input, Output: truncateText(extractStepOutput(step.Output), outputLimit)})
 	}
 	remaining := make([]stepContext, 0, len(req.RemainingSteps))
 	for _, step := range req.RemainingSteps {
@@ -177,12 +184,21 @@ func (p *Planner) Repair(ctx context.Context, req task.FailureAnalysisRequest) (
 		user += "\n\n对话历史（仅供参考）：\n" + history
 	}
 	temp := cfg.Temperature
-	response, err := provider.Chat(ctx, model.ChatRequest{
-		Model: cfg.Model, Temperature: &temp, MaxTokens: cfg.MaxTokens,
-		Messages: []model.Message{{Role: model.RoleSystem, Content: system}, {Role: model.RoleUser, Content: user}},
-	})
+	var response *model.ChatResponse
+	for attempt := 1; attempt <= maxRepairRequestAttempts; attempt++ {
+		response, err = provider.Chat(ctx, model.ChatRequest{
+			Model: cfg.Model, Temperature: &temp, MaxTokens: cfg.MaxTokens,
+			Messages: []model.Message{{Role: model.RoleSystem, Content: system}, {Role: model.RoleUser, Content: user}},
+		})
+		if err == nil || ctx.Err() != nil {
+			break
+		}
+	}
 	if err != nil {
 		return nil, fmt.Errorf("模型失败分析请求失败：%w", err)
+	}
+	if response == nil {
+		return nil, errors.New("模型失败分析请求返回空结果")
 	}
 	var parsed modelPlanResponse
 	if err := json.Unmarshal([]byte(stripJSONFence(response.Content)), &parsed); err != nil {
@@ -409,6 +425,7 @@ type modelPlanResponse struct {
 }
 
 const maxPlanJSONAttempts = 3
+const maxRepairRequestAttempts = 2
 
 func (p *Planner) planWithModel(ctx context.Context, req task.PlanRequest, cfg *types.ModelConfig) (*task.PlanOutcome, error) {
 	provider, err := p.models.Provider(cfg)
@@ -660,7 +677,9 @@ func (p *Planner) Continue(ctx context.Context, req task.ContinueRequest) (*task
 	toolDocs, _ := json.Marshal(p.registry.List())
 	deliverable := deliverableContractJSON(req.Task.Plan)
 	stateJSON, _ := json.Marshal(req.DeliverableState)
-	trace := formatStepTrace(req.Steps, 900, 4000, 28000)
+	// Keep the continuation request compact: the gateway can time out on
+	// prompts carrying tens of thousands of characters of raw page output.
+	trace := formatStepTrace(req.Steps, 400, 2500, 12000)
 	system := p.timeContext() + "\n" + fmt.Sprintf(continuePrompt, req.Round, req.MaxRounds, max(0, req.MaxRounds-req.Round)) + "\n\n可用工具定义（JSON）：\n" + string(toolDocs)
 	user := "任务：" + req.Task.Title + "\n用户目标：" + req.Task.Description +
 		"\n工作区：" + req.Task.Workspace +
@@ -751,11 +770,11 @@ func (p *Planner) Finalize(ctx context.Context, req task.FinalizeRequest) (strin
 			continue
 		}
 		text := resultText(step.Output)
-		if utf8.RuneCountInString(text) > 3000 {
-			text = truncateText(text, 3000) + "…"
+		if utf8.RuneCountInString(text) > 2500 {
+			text = truncateText(text, 2500) + "…"
 		}
 		textRunes := utf8.RuneCountInString(text)
-		if total+textRunes > 12000 {
+		if total+textRunes > 10000 {
 			break
 		}
 		total += textRunes

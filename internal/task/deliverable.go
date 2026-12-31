@@ -12,7 +12,7 @@ import (
 	"github.com/snowtraces/youyou/pkg/types"
 )
 
-const maxDeliverablePreviewBytes = 24 * 1024
+const maxDeliverablePreviewBytes = 16 * 1024
 const maxDeliverableScanBytes = 256 * 1024
 
 // placeholderMarkers are deliberately conservative: they identify content
