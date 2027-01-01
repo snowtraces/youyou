@@ -31,7 +31,7 @@
 
 ## 3. 质量门禁与发布构建
 
-前置环境：Windows x64、Go 1.26+、Node.js 22.12+、PowerShell 7、Wails CLI v3.1.0（脚本会安装缺失的
+前置环境：Windows x64、Go 1.26+、Node.js 22.12+、PowerShell 7、Wails CLI v3.2.0（脚本会安装缺失的
 固定版本）。发布脚本会先校验关键版本一致性，再依次执行：
 
 ```powershell

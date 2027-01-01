@@ -8,8 +8,8 @@
 [![Release](https://img.shields.io/github/v/release/snowtraces/youyou?label=release)](https://github.com/snowtraces/youyou/releases/latest)
 [![License](https://img.shields.io/github/license/snowtraces/youyou)](LICENSE)
 [![Go](https://img.shields.io/badge/Go-1.26%2B-00ADD8?logo=go&logoColor=white)](https://go.dev/)
-[![Wails](https://img.shields.io/badge/Wails-3.1.0-DF0000)](https://v3.wails.io/)
-[![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black)](https://react.dev/)
+[![Wails](https://img.shields.io/badge/Wails-3.2.0-DF0000)](https://v3.wails.io/)
+[![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](https://react.dev/)
 [![Platform](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?logo=windows&logoColor=white)](#环境要求)
 
 ![呦呦 YOUYOU 工作台](frontend/screenshots/dashboard-light.png)
@@ -43,7 +43,7 @@
 - Go **1.26+**
 - Node.js **22.12+** 与 npm（Vite 8 要求 `^20.19.0 || >=22.12.0`）
 - PowerShell 7（`pwsh`）
-- Wails CLI **v3.1.0**；`scripts/build.ps1` 在缺失时会自动安装固定版本
+- Wails CLI **v3.2.0**；`scripts/build.ps1` 在缺失时会自动安装固定版本
 
 ## 快速开始
 
@@ -180,7 +180,7 @@ internal/
   security/, workspace/     风险策略、审批与工作区约束
   tool/                     内置工具、外部 Agent、MCP 与网页搜索
   storage/, memory/, voice/ SQLite、记忆与本地语音
-frontend/                   React 18 + TypeScript + Vite
+frontend/                   React 19 + TypeScript + Vite
 migrations/                 SQLite 版本化迁移
 scripts/                    构建与测试脚本
 docs/                       产品、设计、API、ADR 与验证记录

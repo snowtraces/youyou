@@ -9,7 +9,7 @@
 - Go **1.26+**
 - Node.js **22.12+** 与 npm
 - PowerShell 7（`pwsh`）
-- Wails CLI **v3.1.0**：`go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0`
+- Wails CLI **v3.2.0**：`go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0`
 
 ```powershell
 git clone https://github.com/snowtraces/youyou.git
