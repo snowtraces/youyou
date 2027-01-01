@@ -40,7 +40,7 @@ func (e *Engine) planAndExecute(ctx context.Context, task *types.Task) {
 	}
 	progressCtx := e.progressContext(ctx, task.ID, task.ConversationID, "", "planning")
 	streamCtx, finishStream := e.streamContext(progressCtx, task.ID, task.ConversationID)
-	outcome, err := e.planner.Plan(streamCtx, PlanRequest{Task: task, Messages: messages})
+	outcome, err := e.planner.Plan(streamCtx, PlanRequest{Task: task, Messages: messages, MaxSteps: e.cfg.MaxTaskSteps})
 	finishStream(true)
 	if err != nil {
 		if e.isStopping() {

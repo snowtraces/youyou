@@ -50,6 +50,7 @@ func DefaultConfig() Config {
 type PlanRequest struct {
 	Task     *types.Task
 	Messages []types.Message
+	MaxSteps int
 }
 
 type PlanOutcome struct {
@@ -88,6 +89,7 @@ type ContinueRequest struct {
 	DeliverableState *DeliverableState
 	Round            int
 	MaxRounds        int
+	MaxSteps         int
 }
 
 // ContinuationPlanner is optional so deterministic/offline planners and test

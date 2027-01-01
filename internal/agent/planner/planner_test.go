@@ -740,3 +740,69 @@ func TestTryRepairPlanJSON(t *testing.T) {
 		t.Fatal("must not repair unterminated string JSON")
 	}
 }
+
+func TestMaxStepsInjectedIntoPrompts(t *testing.T) {
+	f := newFixture(t)
+	var mu sync.Mutex
+	var bodies []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		bodies = append(bodies, string(raw))
+		call := len(bodies)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if call == 1 {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"choices": []map[string]any{{
+					"finish_reason": "stop",
+					"message":       map[string]any{"role": "assistant", "content": `{"goal":"回复","steps":[],"direct_response":"ok"}`},
+				}},
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{
+				"finish_reason": "stop",
+				"message":       map[string]any{"role": "assistant", "content": `{"done":true,"reason":"ok","steps":[]}`},
+			}},
+		})
+	}))
+	defer server.Close()
+	if _, err := f.models.Save(types.ModelConfigInput{
+		Name: "test", Provider: "openai-compatible", BaseURL: server.URL + "/v1",
+		Model: "test-model", IsDefault: true, Temperature: 0.1, MaxTokens: 512,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p := New(f.models, f.mem, f.reg, "proj", t.TempDir())
+	if _, err := p.Plan(context.Background(), task.PlanRequest{
+		Task:     &types.Task{ID: "t-max", Title: "测试", Description: "测试最大步骤数", Workspace: t.TempDir()},
+		MaxSteps: 35,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Continue(context.Background(), task.ContinueRequest{
+		Task:      &types.Task{ID: "t-max", Title: "测试", Description: "测试最大步骤数", Workspace: t.TempDir()},
+		Steps:     []types.TaskStep{{ID: "s1", Title: "步骤1"}, {ID: "s2", Title: "步骤2"}},
+		Round:     1,
+		MaxRounds: 3,
+		MaxSteps:  35,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(bodies) != 2 {
+		t.Fatalf("expected 2 requests, got %d", len(bodies))
+	}
+	if !strings.Contains(bodies[0], "最多 35 步") {
+		t.Fatalf("expected plan prompt to contain configured max steps, got: %s", bodies[0])
+	}
+	if !strings.Contains(bodies[1], "总步骤上限 35 步；已执行 2 步，本次追加不得超过 33 步。") {
+		t.Fatalf("expected continue prompt to contain step budget, got: %s", bodies[1])
+	}
+	if !strings.Contains(bodies[1], "步骤预算：已执行 2/35 步，本轮最多还可追加 33 步。") {
+		t.Fatalf("expected continue user prompt to contain step budget, got: %s", bodies[1])
+	}
+}
