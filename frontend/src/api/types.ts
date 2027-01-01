@@ -4,6 +4,7 @@ export type {
   Mode as VoiceMode,
   Status as VoiceStatus,
 } from "../../bindings/github.com/snowtraces/youyou/internal/voice/models.js";
+export type { FilePreview } from "../../bindings/github.com/snowtraces/youyou/internal/api/models.js";
 
 /** Business event envelope emitted by the Go event bus on `youyou:event`. */
 export interface YouyouEvent {

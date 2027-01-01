@@ -12,6 +12,7 @@ import {
   type Conversation,
   type DashboardSnapshot,
   type Device,
+  type FilePreview,
   type HealthStatus,
   type Memory,
   type MemoryFilter,
@@ -950,6 +951,62 @@ export class MockBackend implements YouyouClient, YouyouApi {
 
   async OpenTaskGeneratedFile(_taskID: string, _path: string, _reveal: boolean): Promise<void> {
     await delay(80);
+  }
+
+  async PreviewTaskFile(_taskID: string, path: string): Promise<FilePreview> {
+    await delay(140);
+    const name = path.split(/[\\/]/).pop() || path;
+    const ext = name.toLowerCase().slice(name.lastIndexOf("."));
+    const makeSvgDataUrl = (label: string, accent: string) => {
+      const safeLabel = label.replace(/[<>&"']/g, "");
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="960" height="600" viewBox="0 0 960 600"><rect width="960" height="600" fill="#f8fafc"/><rect x="36" y="36" width="888" height="528" rx="18" fill="#ffffff" stroke="#e2e8f0" stroke-width="2"/><rect x="64" y="68" width="180" height="18" rx="9" fill="${accent}" opacity="0.2"/><rect x="64" y="108" width="420" height="28" rx="8" fill="#0f172a"/><rect x="64" y="156" width="832" height="220" rx="12" fill="#f1f5f9"/><text x="480" y="274" text-anchor="middle" font-family="sans-serif" font-size="24" fill="#334155">${safeLabel}</text><rect x="64" y="408" width="260" height="120" rx="10" fill="#eff6ff"/><rect x="348" y="408" width="260" height="120" rx="10" fill="#f0fdf4"/><rect x="632" y="408" width="264" height="120" rx="10" fill="#fefce8"/></svg>`;
+      return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+    };
+    if ([".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"].includes(ext)) {
+      return {
+        kind: "image",
+        name,
+        path,
+        mime_type: "image/svg+xml",
+        data_url: makeSvgDataUrl(`图片预览 · ${name}`, "#2563eb"),
+        size_bytes: 24576,
+      };
+    }
+    if ([".html", ".htm"].includes(ext)) {
+      return {
+        kind: "html_screenshot",
+        name,
+        path,
+        mime_type: "image/png",
+        data_url: makeSvgDataUrl(`HTML 截图预览 · ${name}`, "#0d9488"),
+        size_bytes: 86420,
+        width: 1280,
+        height: 800,
+      };
+    }
+    return {
+      kind: "text",
+      name,
+      path,
+      mime_type: "text/plain",
+      content: `// 演示预览内容：${name}\n一切正常。`,
+      size_bytes: 128,
+    };
+  }
+
+  async ScreenshotHTMLSnippet(snippet: string): Promise<FilePreview> {
+    await delay(180);
+    const title = snippet.includes("<svg") ? "SVG 截图预览（演示）" : "HTML 截图预览（演示）";
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540" viewBox="0 0 960 540"><rect width="960" height="540" fill="#f8fafc"/><rect x="32" y="32" width="896" height="476" rx="16" fill="#ffffff" stroke="#cbd5e1" stroke-width="2"/><text x="480" y="250" text-anchor="middle" font-family="sans-serif" font-size="26" font-weight="600" fill="#0f172a">${title}</text><text x="480" y="294" text-anchor="middle" font-family="sans-serif" font-size="16" fill="#64748b">代码长度 ${snippet.length} 字符 · 真实桌面端由无头浏览器渲染为 PNG</text></svg>`;
+    return {
+      kind: "html_screenshot",
+      name: "html-preview.png",
+      mime_type: "image/png",
+      data_url: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`,
+      size_bytes: snippet.length * 4,
+      width: 1280,
+      height: 800,
+    };
   }
 
   async ListApprovals(status: string, limit: number): Promise<Approval[]> {

@@ -5,6 +5,7 @@ import {
   ChevronDown,
   Clock,
   ExternalLink,
+  Eye,
   File as FileIcon,
   FileArchive,
   FileAudio,
@@ -49,6 +50,7 @@ import {
 } from "../lib/taskProgress";
 import { useAppStore } from "../store/AppStore";
 import { ApprovalCard } from "./ApprovalCard";
+import { isPreviewableArtifact, PreviewLightboxModal, type PreviewLightboxTarget } from "./ChatMediaPreview";
 import { MarkdownRenderer } from "./MarkdownView";
 import { Badge, Button, Disclosure, EmptyState, InlineNotice, RiskBadge, SkeletonRows } from "./ui";
 
@@ -73,6 +75,8 @@ export function TaskDetailView({
   const [actionBusy, setActionBusy] = useState<TaskAction | "refresh" | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [fileAction, setFileAction] = useState<{ path: string; reveal: boolean } | null>(null);
+  const [previewTarget, setPreviewTarget] = useState<PreviewLightboxTarget | null>(null);
+  const [previewingPath, setPreviewingPath] = useState<string | null>(null);
   const [expandedInspectorStepId, setExpandedInspectorStepId] = useState<string | null>(null);
   const [nowTick, setNowTick] = useState(() => Date.now());
 
@@ -147,6 +151,28 @@ export function TaskDetailView({
       toast("error", message);
     } finally {
       setFileAction(null);
+    }
+  };
+
+  const previewGeneratedFile = async (path: string) => {
+    if (!detail) return;
+    setPreviewingPath(path);
+    setActionError(null);
+    try {
+      const preview = await api.PreviewTaskFile(detail.task.id, path);
+      if (!preview) throw new Error("未能生成文件预览");
+      setPreviewTarget({
+        title: fileName(path),
+        preview,
+        taskId: detail.task.id,
+        path,
+      });
+    } catch (caught) {
+      const message = errorMessage(caught);
+      setActionError(message);
+      toast("error", message);
+    } finally {
+      setPreviewingPath(null);
     }
   };
 
@@ -384,6 +410,8 @@ export function TaskDetailView({
           taskId={task.id}
           files={generatedFiles}
           fileAction={fileAction}
+          previewingPath={previewingPath}
+          onPreview={(path) => void previewGeneratedFile(path)}
           onOpen={(path, reveal) => void openGeneratedFile(path, reveal)}
         />
 
@@ -571,8 +599,11 @@ export function TaskDetailView({
         taskId={task.id}
         files={generatedFiles}
         fileAction={fileAction}
+        previewingPath={previewingPath}
+        onPreview={(path) => void previewGeneratedFile(path)}
         onOpen={(path, reveal) => void openGeneratedFile(path, reveal)}
       />
+      <PreviewLightboxModal target={previewTarget} onClose={() => setPreviewTarget(null)} />
 
       <section className="task-overview" aria-label="任务执行概览">
         <div className="task-progress">
@@ -790,11 +821,15 @@ function GeneratedFilesSection({
   taskId,
   files,
   fileAction,
+  previewingPath,
+  onPreview,
   onOpen,
 }: {
   taskId: string;
   files: string[];
   fileAction: { path: string; reveal: boolean } | null;
+  previewingPath: string | null;
+  onPreview: (path: string) => void;
   onOpen: (path: string, reveal: boolean) => void;
 }) {
   if (files.length === 0) return null;
@@ -808,6 +843,7 @@ function GeneratedFilesSection({
         {files.map((path) => {
           const fileIcon = generatedFileIconMeta(path);
           const TypeIcon = fileIcon.icon;
+          const canPreview = isPreviewableArtifact(path);
           return (
           <li key={path} className="generated-file">
             <TypeIcon size={15} className={cx("generated-file__icon", fileIcon.className)} />
@@ -816,6 +852,19 @@ function GeneratedFilesSection({
               <code>{path}</code>
             </div>
             <div className="generated-file__actions">
+              {canPreview && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="generated-file__action"
+                  icon={<Eye size={15} />}
+                  aria-label={`预览文件 ${fileName(path)}`}
+                  title="预览（图片直显 / HTML 截图）"
+                  loading={previewingPath === path}
+                  disabled={fileAction !== null || previewingPath !== null}
+                  onClick={() => onPreview(path)}
+                />
+              )}
               <Button
                 variant="ghost"
                 size="sm"
@@ -824,7 +873,7 @@ function GeneratedFilesSection({
                 aria-label={`打开文件 ${fileName(path)}`}
                 title="打开文件"
                 loading={fileAction?.path === path && !fileAction.reveal}
-                disabled={fileAction !== null}
+                disabled={fileAction !== null || previewingPath !== null}
                 onClick={() => onOpen(path, false)}
               />
               <Button
@@ -835,7 +884,7 @@ function GeneratedFilesSection({
                 aria-label={`在文件夹中查看 ${fileName(path)}`}
                 title="在文件夹中查看"
                 loading={fileAction?.path === path && fileAction.reveal}
-                disabled={fileAction !== null}
+                disabled={fileAction !== null || previewingPath !== null}
                 onClick={() => onOpen(path, true)}
               />
             </div>

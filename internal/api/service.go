@@ -9,7 +9,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -280,37 +279,9 @@ func (s *Service) OpenTaskGeneratedFile(taskID, path string, reveal bool) error 
 	if s.openPath == nil {
 		return errors.New("当前运行模式不支持打开桌面文件")
 	}
-	detail, err := s.GetTaskDetail(taskID)
+	resolvedPath, _, err := s.resolveAllowedTaskGeneratedFile(taskID, path)
 	if err != nil {
 		return err
-	}
-	requestedPath, err := filepath.Abs(filepath.Clean(strings.TrimSpace(path)))
-	if err != nil {
-		return fmt.Errorf("无效的文件路径: %w", err)
-	}
-	allowed := false
-	for _, generatedPath := range detail.GeneratedFiles {
-		if samePath(generatedPath, requestedPath) {
-			allowed = true
-			break
-		}
-	}
-	if !allowed {
-		return errors.New("该文件不在此任务成功生成的文件清单中")
-	}
-	resolvedPath, err := filepath.EvalSymlinks(requestedPath)
-	if err != nil {
-		return fmt.Errorf("生成文件不可用: %w", err)
-	}
-	info, err := os.Stat(resolvedPath)
-	if err != nil {
-		return fmt.Errorf("读取生成文件失败: %w", err)
-	}
-	if !info.Mode().IsRegular() {
-		return errors.New("生成产物不是普通文件")
-	}
-	if !withinAnyPath(resolvedPath, taskAllowedRoots(detail.Task.Workspace, s.core.Security.Policy())) {
-		return errors.New("生成文件已移出任务的授权目录")
 	}
 	return s.openPath(resolvedPath, reveal)
 }

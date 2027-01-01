@@ -28,6 +28,7 @@ import {
 } from "lucide-react";
 import { ACTIVE_TASK_STATUSES, type Message, type Task } from "../api/types";
 import { ChatTaskActivity } from "../components/ChatTaskActivity";
+import { ChatTaskArtifactsPreview } from "../components/ChatMediaPreview";
 import { MarkdownRenderer } from "../components/MarkdownView";
 import { Button, ConfirmDialog, EmptyState, InlineNotice, Modal, SkeletonRows } from "../components/ui";
 import { useVoiceInput, type VoiceReadiness } from "../hooks/useVoiceInput";
@@ -590,6 +591,7 @@ export function ChatPage() {
                     <MessageItem
                       message={message}
                       task={linkedTask}
+                      detailGeneratedFiles={taskDetail?.task.id === message.task_id ? (taskDetail?.generated_files ?? undefined) : undefined}
                       converting={convertingId === message.id}
                       convertingAnother={convertingId !== null && convertingId !== message.id}
                       onConvert={() => void convertMessage(message)}
@@ -916,6 +918,7 @@ export function ChatPage() {
 function MessageItem({
   message,
   task,
+  detailGeneratedFiles,
   converting,
   convertingAnother,
   onConvert,
@@ -923,6 +926,7 @@ function MessageItem({
 }: {
   message: Message;
   task?: Task;
+  detailGeneratedFiles?: string[];
   converting: boolean;
   convertingAnother: boolean;
   onConvert: () => void;
@@ -931,6 +935,7 @@ function MessageItem({
   const isUser = message.role === "user";
   const meta = task ? taskStatusMeta(task.status) : null;
   const taskLabel = task ? `任务 · ${meta?.label ?? task.status}` : "查看关联任务";
+  const showArtifactPreview = !isUser && Boolean(message.task_id) && (!task || !ACTIVE_TASK_STATUSES.has(task.status));
 
   return (
     <article className={cx("message", isUser ? "message--user" : "message--assistant")}>
@@ -938,6 +943,12 @@ function MessageItem({
         <div className={cx("message__bubble", isUser ? "user-bubble" : "assistant-bubble")}>
           {isUser ? message.content : <MarkdownRenderer content={message.content} />}
         </div>
+        {showArtifactPreview && message.task_id && (
+          <ChatTaskArtifactsPreview
+            taskId={message.task_id}
+            initialFiles={detailGeneratedFiles}
+          />
+        )}
         <div className="message__meta">
           <span>{formatTime(message.created_at)}</span>
           {isUser && <span>你</span>}

@@ -12,6 +12,10 @@ import * as voice$0 from "../voice/models.js";
 // @ts-ignore: Unused imports
 import * as types$0 from "../../pkg/types/models.js";
 
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as $models from "./models.js";
+
 export function CancelTask(id: string): $CancellablePromise<types$0.Task | null> {
     return $Call.ByID(2573859313, id);
 }
@@ -161,6 +165,16 @@ export function PrepareVoice(): $CancellablePromise<boolean> {
 }
 
 /**
+ * PreviewTaskFile returns a safe inline preview for a generated task file.
+ * Images are returned as data URLs; HTML files are rendered to PNG screenshots
+ * via a local headless Chromium-based browser (Edge/Chrome) with graceful
+ * fallback to source text preview if rendering fails.
+ */
+export function PreviewTaskFile(taskID: string, path: string): $CancellablePromise<$models.FilePreview | null> {
+    return $Call.ByID(1326108625, taskID, path);
+}
+
+/**
  * RebuildMemoryNode clears a manual lock and schedules a fresh summary roll-up.
  */
 export function RebuildMemoryNode(nodeID: string): $CancellablePromise<void> {
@@ -193,6 +207,14 @@ export function SaveSchedule(input: types$0.ScheduleInput): $CancellablePromise<
 
 export function SaveSettings(input: types$0.AppSettings): $CancellablePromise<types$0.AppSettings> {
     return $Call.ByID(3522140614, input);
+}
+
+/**
+ * ScreenshotHTMLSnippet renders an HTML or SVG snippet from a chat message in
+ * a headless browser and returns a static PNG screenshot preview.
+ */
+export function ScreenshotHTMLSnippet(snippet: string): $CancellablePromise<$models.FilePreview | null> {
+    return $Call.ByID(2490942220, snippet);
 }
 
 export function SearchMessages(query: string, limit: number): $CancellablePromise<types$0.Message[] | null> {
