@@ -114,6 +114,30 @@ export function formatDuration(seconds: number): string {
   return rest ? `${minutes} 分 ${rest} 秒` : `${minutes} 分钟`;
 }
 
+export function formatDurationMs(ms?: number): string {
+  if (ms === undefined || ms === null || !Number.isFinite(ms) || ms < 0) return "—";
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  const seconds = ms / 1000;
+  if (seconds < 60) return `${seconds < 10 ? seconds.toFixed(1) : Math.round(seconds)}s`;
+  const totalSeconds = Math.round(seconds);
+  const minutes = Math.floor(totalSeconds / 60);
+  const rest = totalSeconds % 60;
+  return rest ? `${minutes}m ${rest}s` : `${minutes}m`;
+}
+
+export function formatTokens(count?: number): string {
+  if (count === undefined || count === null || !Number.isFinite(count) || count <= 0) return "0";
+  if (count < 1000) return `${Math.round(count)}`;
+  if (count < 100000) return `${(count / 1000).toFixed(1)}k`;
+  if (count < 1000000) return `${Math.round(count / 1000)}k`;
+  return `${(count / 1000000).toFixed(2)}M`;
+}
+
+export function formatTokenCount(count?: number): string {
+  if (count === undefined || count === null || !Number.isFinite(count) || count <= 0) return "0";
+  return Math.round(count).toLocaleString("zh-CN");
+}
+
 export function prettyJson(value: unknown): string {
   if (typeof value === "string") {
     try {

@@ -57,7 +57,8 @@ func (e *Engine) continueOrFinalize(ctx context.Context, taskID string) {
 		"round": round, "max_rounds": e.cfg.MaxContinuationRounds,
 		"message": msg,
 	})
-	outcome, err := continuation.Continue(e.progressContext(ctx, taskID, task.ConversationID, "", "continuing"), ContinueRequest{
+	continueCtx := e.usageContext(e.progressContext(ctx, taskID, task.ConversationID, "", "continuing"), taskID, task.ConversationID, "", "continuing")
+	outcome, err := continuation.Continue(continueCtx, ContinueRequest{
 		Task: task, Messages: messages, Steps: steps,
 		DeliverableState: deliverableState(task), Round: round, MaxRounds: e.cfg.MaxContinuationRounds,
 		MaxSteps: e.cfg.MaxTaskSteps,

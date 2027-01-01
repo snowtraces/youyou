@@ -39,7 +39,8 @@ func (e *Engine) planAndExecute(ctx context.Context, task *types.Task) {
 		}
 	}
 	progressCtx := e.progressContext(ctx, task.ID, task.ConversationID, "", "planning")
-	streamCtx, finishStream := e.streamContext(progressCtx, task.ID, task.ConversationID)
+	usageCtx := e.usageContext(progressCtx, task.ID, task.ConversationID, "", "planning")
+	streamCtx, finishStream := e.streamContext(usageCtx, task.ID, task.ConversationID)
 	outcome, err := e.planner.Plan(streamCtx, PlanRequest{Task: task, Messages: messages, MaxSteps: e.cfg.MaxTaskSteps})
 	finishStream(true)
 	if err != nil {
@@ -500,7 +501,8 @@ func (e *Engine) repairFailedPlan(ctx context.Context, taskID string, steps []ty
 	e.emitWithSession(taskID, task.ConversationID, "task.repairing", map[string]any{
 		"step_id": failed.ID, "round": round, "max_rounds": e.cfg.MaxAIRepairRounds, "error": failed.ErrorMessage,
 	})
-	outcome, err := repairer.Repair(e.progressContext(ctx, taskID, task.ConversationID, failed.ID, "repairing"), FailureAnalysisRequest{
+	repairCtx := e.usageContext(e.progressContext(ctx, taskID, task.ConversationID, failed.ID, "repairing"), taskID, task.ConversationID, failed.ID, "repairing")
+	outcome, err := repairer.Repair(repairCtx, FailureAnalysisRequest{
 		Task: task, FailedStep: failed, Error: failed.ErrorMessage, PreviousFailure: previousFailure,
 		CompletedSteps: completed, RemainingSteps: failedAndPending, SupersededSteps: remaining,
 		Messages: messages, RepairRound: round, MaxRepairRounds: e.cfg.MaxAIRepairRounds,
@@ -576,7 +578,8 @@ func (e *Engine) reconcileAfterRepair(ctx context.Context, taskID string, steps 
 		messages, _ = e.store.ListRecentMessages(task.ConversationID, 40)
 	}
 	recovery := task.Plan.Recovery
-	outcome, err := repairer.Reconcile(e.progressContext(ctx, taskID, task.ConversationID, "", "reconciling"), FailureReconcileRequest{
+	reconcileCtx := e.usageContext(e.progressContext(ctx, taskID, task.ConversationID, "", "reconciling"), taskID, task.ConversationID, "", "reconciling")
+	outcome, err := repairer.Reconcile(reconcileCtx, FailureReconcileRequest{
 		Task: task, FailureError: recovery.FailureError, CompletedSteps: completed,
 		RemainingSteps: append([]types.PlanStep(nil), recovery.RemainingSteps...), Messages: messages,
 		RepairRound: recovery.Round, MaxRepairRounds: recovery.MaxRounds,
@@ -833,7 +836,8 @@ func (e *Engine) finalizeSuccess(ctx context.Context, taskID, continuationReason
 			"message": "正在汇总执行结果并生成最终回复",
 		})
 		progressCtx := e.progressContext(ctx, taskID, task.ConversationID, "", "finalizing")
-		streamCtx, finishStream := e.streamContext(progressCtx, taskID, task.ConversationID)
+		usageCtx := e.usageContext(progressCtx, taskID, task.ConversationID, "", "finalizing")
+		streamCtx, finishStream := e.streamContext(usageCtx, taskID, task.ConversationID)
 		content, _ = e.planner.Finalize(streamCtx, FinalizeRequest{
 			Task: task, Steps: steps, DeliverableState: state, ContinuationReason: continuationReason,
 		})

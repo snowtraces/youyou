@@ -209,6 +209,9 @@ func (p *Planner) Repair(ctx context.Context, req task.FailureAnalysisRequest) (
 			ResponseFormat: model.JSONObjectResponseFormat(), ReasoningEffort: "medium",
 			Messages: []model.Message{{Role: model.RoleSystem, Content: system}, {Role: model.RoleUser, Content: user}},
 		})
+		if response != nil {
+			task.ReportUsage(ctx, "repairing", cfg.Model, response.Usage)
+		}
 		if err == nil || ctx.Err() != nil {
 			break
 		}
@@ -279,6 +282,9 @@ func (p *Planner) Reconcile(ctx context.Context, req task.FailureReconcileReques
 		ResponseFormat: model.JSONObjectResponseFormat(), ReasoningEffort: "medium",
 		Messages: []model.Message{{Role: model.RoleSystem, Content: system}, {Role: model.RoleUser, Content: user}},
 	})
+	if response != nil {
+		task.ReportUsage(ctx, "reconciling", cfg.Model, response.Usage)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("修复后计划判断请求失败：%w", err)
 	}
@@ -584,6 +590,9 @@ func (p *Planner) planWithModel(ctx context.Context, req task.PlanRequest, cfg *
 			}
 		} else {
 			response, err = provider.Chat(ctx, planReq)
+		}
+		if response != nil {
+			task.ReportUsage(ctx, "planning", cfg.Model, response.Usage)
 		}
 		if err != nil {
 			if emittedDirect {
@@ -943,6 +952,9 @@ func (p *Planner) Continue(ctx context.Context, req task.ContinueRequest) (*task
 				ResponseFormat: model.JSONObjectResponseFormat(), ReasoningEffort: "medium",
 				Messages: messages,
 			})
+			if response != nil {
+				task.ReportUsage(ctx, "continuing", cfg.Model, response.Usage)
+			}
 			if chatErr == nil || ctx.Err() != nil {
 				break
 			}
@@ -1117,7 +1129,8 @@ func (p *Planner) Finalize(ctx context.Context, req task.FinalizeRequest) (strin
 		Messages: []model.Message{{Role: model.RoleSystem, Content: system}, {Role: model.RoleUser, Content: user}},
 	}
 	if task.HasStream(ctx) {
-		streamed, usedStream, streamErr := streamFinalResponse(ctx, provider, reqModel)
+		streamed, streamUsage, usedStream, streamErr := streamFinalResponse(ctx, provider, reqModel)
+		task.ReportUsage(ctx, "finalizing", cfg.Model, streamUsage)
 		if usedStream {
 			if streamErr != nil {
 				task.ReportStreamReset(ctx)
@@ -1130,6 +1143,9 @@ func (p *Planner) Finalize(ctx context.Context, req task.FinalizeRequest) (strin
 		}
 	}
 	response, err := provider.Chat(ctx, reqModel)
+	if response != nil {
+		task.ReportUsage(ctx, "finalizing", cfg.Model, response.Usage)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -1139,25 +1155,28 @@ func (p *Planner) Finalize(ctx context.Context, req task.FinalizeRequest) (strin
 // streamFinalResponse streams completion deltas to ctx. It returns
 // usedStream=false when the stream fails before producing any content so the
 // caller can fall back cleanly to a non-streaming Chat call.
-func streamFinalResponse(ctx context.Context, provider model.Provider, req model.ChatRequest) (content string, usedStream bool, err error) {
+func streamFinalResponse(ctx context.Context, provider model.Provider, req model.ChatRequest) (content string, usage *model.Usage, usedStream bool, err error) {
 	chunks, err := provider.Stream(ctx, req)
 	if err != nil {
-		return "", false, err
+		return "", nil, false, err
 	}
 	var b strings.Builder
 	for chunk := range chunks {
 		if chunk.Error != nil {
 			if b.Len() == 0 {
-				return "", false, chunk.Error
+				return "", usage, false, chunk.Error
 			}
-			return "", true, chunk.Error
+			return "", usage, true, chunk.Error
+		}
+		if chunk.Usage != nil {
+			usage = chunk.Usage
 		}
 		if chunk.Delta != "" {
 			b.WriteString(chunk.Delta)
 			task.ReportStreamDelta(ctx, chunk.Delta)
 		}
 	}
-	return b.String(), true, nil
+	return b.String(), usage, true, nil
 }
 
 func resultText(value any) string {

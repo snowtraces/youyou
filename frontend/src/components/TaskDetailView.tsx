@@ -33,7 +33,10 @@ import {
   errorMessage,
   formatAgo,
   formatDuration,
+  formatDurationMs,
   formatFullTime,
+  formatTokenCount,
+  formatTokens,
   prettyJson,
   stepStatusMeta,
   taskStatusMeta,
@@ -65,6 +68,7 @@ export function TaskDetailView({
   const [actionError, setActionError] = useState<string | null>(null);
   const [fileAction, setFileAction] = useState<{ path: string; reveal: boolean } | null>(null);
   const [expandedInspectorStepId, setExpandedInspectorStepId] = useState<string | null>(null);
+  const [nowTick, setNowTick] = useState(() => Date.now());
 
   const detail: TaskDetail | null =
     taskDetail && taskDetail.task.id === selectedTaskId ? taskDetail : null;
@@ -73,6 +77,21 @@ export function TaskDetailView({
   useEffect(() => {
     setExpandedInspectorStepId(null);
   }, [selectedTaskId]);
+
+  const hasRunningStep = Boolean(
+    detail &&
+      !TERMINAL_TASK_STATUSES.has(detail.task.status) &&
+      (detail.steps ?? []).some(
+        (step) => (step.status === "RUNNING" || step.status === "RETRYING") && Boolean(step.started_at),
+      ),
+  );
+
+  useEffect(() => {
+    if (!hasRunningStep) return;
+    setNowTick(Date.now());
+    const timer = window.setInterval(() => setNowTick(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [hasRunningStep]);
 
   const runAction = async (action: TaskAction) => {
     if (!detail) return;
@@ -205,6 +224,19 @@ export function TaskDetailView({
   const elapsedSeconds = task.started_at
     ? Math.max(1, Math.round(((task.completed_at ?? Date.now()) - task.started_at) / 1000))
     : 0;
+  const stepDurations = new Map<string, number>();
+  let totalStepDurationMs = 0;
+  for (const step of steps) {
+    const ms = resolveStepDurationMs(step, events, terminal ? undefined : nowTick);
+    if (ms !== undefined) {
+      stepDurations.set(step.id, ms);
+      totalStepDurationMs += ms;
+    }
+  }
+  const usageSummary = summarizeTaskUsage(events);
+  const usageTooltip = usageSummary
+    ? `输入 ${formatTokenCount(usageSummary.promptTokens)} / 输出 ${formatTokenCount(usageSummary.completionTokens)} / 合计 ${formatTokenCount(usageSummary.totalTokens)}（${usageSummary.calls} 次调用）`
+    : undefined;
   const errorText = task.error_message || task.result?.error;
   const liveActivity = latestLiveActivity(events);
   const generatedFiles = detail.generated_files ?? Array.from(
@@ -294,6 +326,11 @@ export function TaskDetailView({
       {inspector ? (
         <div className="task-head__sub">
           {elapsedSeconds > 0 && <span>耗时 {formatDuration(elapsedSeconds)}</span>}
+          {usageSummary && (
+            <span className="task-head__tokens" title={usageTooltip}>
+              Token {formatTokens(usageSummary.totalTokens)}
+            </span>
+          )}
           <span>更新于 {formatAgo(task.updated_at)}</span>
         </div>
       ) : (
@@ -307,6 +344,11 @@ export function TaskDetailView({
             </span>
             <span>更新于 {formatAgo(task.updated_at)}</span>
             {elapsedSeconds > 0 && <span>耗时 {formatDuration(elapsedSeconds)}</span>}
+            {usageSummary && (
+              <span className="task-head__tokens" title={usageTooltip}>
+                Token {formatTokens(usageSummary.totalTokens)}
+              </span>
+            )}
             {task.workspace && (
               <span className="task-workspace" title={`任务工作区：${task.workspace}`}>
                 <FolderOpen size={13} aria-hidden="true" />
@@ -361,7 +403,10 @@ export function TaskDetailView({
             <div className="task-inspector-steps" role="group" aria-label="执行步骤">
               <div className="task-inspector-steps__head">
                 <span className="detail-label">执行步骤</span>
-                <span className="task-inspector-steps__count">{steps.length} 步</span>
+                <span className="task-inspector-steps__count">
+                  {steps.length} 步
+                  {totalStepDurationMs > 0 ? ` · 共 ${formatDurationMs(totalStepDurationMs)}` : ""}
+                </span>
               </div>
               <ol className="inspector-steps">
                 {steps.map((step) => {
@@ -385,6 +430,7 @@ export function TaskDetailView({
                     step.attempt || 0,
                     isCurrent && currentExecution ? currentExecution.attempt || 0 : 0,
                   );
+                  const durationMs = stepDurations.get(step.id);
                   return (
                     <li
                       key={step.id}
@@ -425,6 +471,17 @@ export function TaskDetailView({
                             {attemptCount > 1 && (
                               <span>第 {attemptCount} 次尝试</span>
                             )}
+                            {durationMs !== undefined && (
+                              <span
+                                className={cx(
+                                  "step-duration",
+                                  (step.status === "RUNNING" || step.status === "RETRYING") && "is-live",
+                                )}
+                                title={`步骤耗时 ${formatDurationMs(durationMs)}`}
+                              >
+                                {formatDurationMs(durationMs)}
+                              </span>
+                            )}
                           </span>
                           {showStepLatest && stepLatest && (
                             <span className="inspector-step__live" title={stepLatest.detail || stepLatest.message}>
@@ -435,7 +492,12 @@ export function TaskDetailView({
                         <ChevronDown size={13} className="inspector-step__chevron" aria-hidden="true" />
                       </button>
                       <div id={detailId} className="inspector-step__details" hidden={!expanded}>
-                        <StepDetailContent step={step} failures={stepFailures} activities={stepLiveEvents} />
+                        <StepDetailContent
+                          step={step}
+                          failures={stepFailures}
+                          activities={stepLiveEvents}
+                          durationMs={durationMs}
+                        />
                       </div>
                     </li>
                   );
@@ -459,6 +521,8 @@ export function TaskDetailView({
               )}
             </div>
           )}
+
+          {usageSummary && <TokenUsageSummary usage={usageSummary} compact />}
 
           {errorText && (
             <p className="step-error task-inspector-error" role="note">{errorText}</p>
@@ -560,8 +624,22 @@ export function TaskDetailView({
             <dt>已记录事件</dt>
             <dd>{events.length} 条</dd>
           </div>
+          <div>
+            <dt>步骤耗时</dt>
+            <dd className="tabular-nums">
+              {totalStepDurationMs > 0 ? formatDurationMs(totalStepDurationMs) : "—"}
+            </dd>
+          </div>
+          <div>
+            <dt>Token 用量</dt>
+            <dd className="tabular-nums" title={usageTooltip}>
+              {usageSummary ? formatTokens(usageSummary.totalTokens) : "—"}
+            </dd>
+          </div>
         </dl>
       </section>
+
+      {usageSummary && <TokenUsageSummary usage={usageSummary} />}
 
       {pendingApprovals.length > 0 && (
         <section className="task-section task-section--approval" aria-labelledby={`approval-title-${task.id}`}>
@@ -590,7 +668,10 @@ export function TaskDetailView({
       <section className="task-section" aria-labelledby={`steps-title-${task.id}`}>
         <div className="section-heading">
           <h3 id={`steps-title-${task.id}`}>执行步骤</h3>
-          <span className="section-count">{steps.length} 步</span>
+          <span className="section-count">
+            {steps.length} 步
+            {totalStepDurationMs > 0 ? ` · 共 ${formatDurationMs(totalStepDurationMs)}` : ""}
+          </span>
         </div>
         {steps.length === 0 ? (
           <EmptyState icon={ListChecks} title="暂无执行步骤" compact />
@@ -608,6 +689,7 @@ export function TaskDetailView({
                   event.payload?.step_id === step.id,
               );
               const stepLiveEvents = stepActivityEvents(events, step.id);
+              const durationMs = stepDurations.get(step.id);
               return (
                 <li
                   key={step.id}
@@ -628,6 +710,17 @@ export function TaskDetailView({
                       {stepFailures.length > 0 && (
                         <span className="step-history-failures">失败 {stepFailures.length} 次</span>
                       )}
+                      {durationMs !== undefined && (
+                        <span
+                          className={cx(
+                            "step-duration",
+                            (step.status === "RUNNING" || step.status === "RETRYING") && "is-live",
+                          )}
+                          title={`步骤耗时 ${formatDurationMs(durationMs)}`}
+                        >
+                          {formatDurationMs(durationMs)}
+                        </span>
+                      )}
                       {step.status === "COMPLETED" ? (
                         <span className="sr-only">已完成</span>
                       ) : (
@@ -638,7 +731,12 @@ export function TaskDetailView({
                       <ChevronDown size={14} className="step-summary__chevron" aria-hidden="true" />
                     </summary>
                     <div className="task-flow__details">
-                      <StepDetailContent step={step} failures={stepFailures} activities={stepLiveEvents} />
+                      <StepDetailContent
+                        step={step}
+                        failures={stepFailures}
+                        activities={stepLiveEvents}
+                        durationMs={durationMs}
+                      />
                     </div>
                   </details>
                 </li>
@@ -747,10 +845,12 @@ function StepDetailContent({
   step,
   failures,
   activities = [],
+  durationMs,
 }: {
   step: TaskStep;
   failures: TaskEvent[];
   activities?: LiveActivity[];
+  durationMs?: number;
 }) {
   const lastFailure = failures[failures.length - 1];
   const failureText = step.error_message || eventErrorMessage(lastFailure);
@@ -760,6 +860,9 @@ function StepDetailContent({
       <div className="step-meta">
         <RiskBadge level={step.risk_level} compact />
         {step.attempt > 0 && <span>尝试 {step.attempt} 次</span>}
+        {durationMs !== undefined && (
+          <span className="step-meta__duration">耗时 {formatDurationMs(durationMs)}</span>
+        )}
         {step.started_at && (
           <span>
             {step.completed_at
@@ -1015,6 +1118,7 @@ function taskEventLabel(type: string): string {
     "task.repaired": "执行计划已修复",
     "task.repairing": "正在修复执行计划",
     "task.reconciled": "执行计划已检查",
+    "task.usage": "模型 Token 用量",
     "task.waiting_approval": "等待审批",
     "task.waiting_input": "等待输入",
     "task.paused": "任务已暂停",
@@ -1031,4 +1135,144 @@ function taskEventLabel(type: string): string {
     "approval.cancelled": "审批已取消",
   };
   return labels[type] ?? type;
+}
+
+interface StageTokenUsage {
+  stage: string;
+  label: string;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  calls: number;
+}
+
+interface TaskUsageSummary {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  calls: number;
+  stages: StageTokenUsage[];
+}
+
+const USAGE_STAGE_LABELS: Record<string, string> = {
+  planning: "规划",
+  repairing: "失败修复",
+  reconciling: "修复复核",
+  continuing: "续规划",
+  finalizing: "结果汇总",
+};
+
+const USAGE_STAGE_ORDER = ["planning", "repairing", "reconciling", "continuing", "finalizing"];
+
+function readPositiveNumber(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+function resolveStepDurationMs(step: TaskStep, events: TaskEvent[], nowMs?: number): number | undefined {
+  if (step.started_at && step.completed_at && step.completed_at >= step.started_at) {
+    return step.completed_at - step.started_at;
+  }
+  for (let i = events.length - 1; i >= 0; i--) {
+    const event = events[i];
+    if (
+      (event.type === "task.step.completed" || event.type === "task.step.failed") &&
+      event.payload?.step_id === step.id
+    ) {
+      const ms = event.payload?.duration_ms;
+      if (typeof ms === "number" && Number.isFinite(ms) && ms >= 0) {
+        return ms;
+      }
+    }
+  }
+  if (nowMs && step.started_at && (step.status === "RUNNING" || step.status === "RETRYING") && nowMs >= step.started_at) {
+    return nowMs - step.started_at;
+  }
+  return undefined;
+}
+
+function summarizeTaskUsage(events: TaskEvent[]): TaskUsageSummary | null {
+  let promptTokens = 0;
+  let completionTokens = 0;
+  let totalTokens = 0;
+  let calls = 0;
+  const stageMap = new Map<string, StageTokenUsage>();
+
+  for (const event of events) {
+    if (event.type !== "task.usage" || !event.payload) continue;
+    const prompt = readPositiveNumber(event.payload.prompt_tokens);
+    const completion = readPositiveNumber(event.payload.completion_tokens);
+    const total = readPositiveNumber(event.payload.total_tokens) || prompt + completion;
+    if (prompt <= 0 && completion <= 0 && total <= 0) continue;
+
+    const rawStage = typeof event.payload.stage === "string" ? event.payload.stage.trim() : "";
+    const stage = rawStage || "other";
+    promptTokens += prompt;
+    completionTokens += completion;
+    totalTokens += total;
+    calls += 1;
+
+    const existing = stageMap.get(stage);
+    if (existing) {
+      existing.promptTokens += prompt;
+      existing.completionTokens += completion;
+      existing.totalTokens += total;
+      existing.calls += 1;
+    } else {
+      stageMap.set(stage, {
+        stage,
+        label: USAGE_STAGE_LABELS[stage] ?? (rawStage || "其他"),
+        promptTokens: prompt,
+        completionTokens: completion,
+        totalTokens: total,
+        calls: 1,
+      });
+    }
+  }
+
+  if (calls === 0 || totalTokens <= 0) return null;
+
+  const stages = Array.from(stageMap.values()).sort((a, b) => {
+    const ai = USAGE_STAGE_ORDER.indexOf(a.stage);
+    const bi = USAGE_STAGE_ORDER.indexOf(b.stage);
+    if (ai >= 0 && bi >= 0) return ai - bi;
+    if (ai >= 0) return -1;
+    if (bi >= 0) return 1;
+    return b.totalTokens - a.totalTokens;
+  });
+
+  return { promptTokens, completionTokens, totalTokens, calls, stages };
+}
+
+function TokenUsageSummary({ usage, compact = false }: { usage: TaskUsageSummary; compact?: boolean }) {
+  const summaryText = `Token 用量 · ${formatTokenCount(usage.totalTokens)}（输入 ${formatTokenCount(usage.promptTokens)} / 输出 ${formatTokenCount(usage.completionTokens)}）`;
+  return (
+    <Disclosure
+      className={cx("task-usage", compact && "task-usage--compact")}
+      summary={compact ? `Token · ${formatTokens(usage.totalTokens)}` : summaryText}
+    >
+      <div className="task-usage__totals">
+        <span>输入 <strong>{formatTokenCount(usage.promptTokens)}</strong></span>
+        <span>输出 <strong>{formatTokenCount(usage.completionTokens)}</strong></span>
+        <span>合计 <strong>{formatTokenCount(usage.totalTokens)}</strong></span>
+        <span className="task-usage__calls">{usage.calls} 次调用</span>
+      </div>
+      {usage.stages.length > 0 && (
+        <ul className="task-usage__stages" aria-label="分阶段 Token 用量">
+          {usage.stages.map((item) => (
+            <li key={item.stage}>
+              <span className="task-usage__stage-label">
+                {item.label}
+                {item.calls > 1 && <small>×{item.calls}</small>}
+              </span>
+              <span className="task-usage__stage-values">
+                <span>↑{formatTokenCount(item.promptTokens)}</span>
+                <span>↓{formatTokenCount(item.completionTokens)}</span>
+                <strong>{formatTokenCount(item.totalTokens)}</strong>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Disclosure>
+  );
 }

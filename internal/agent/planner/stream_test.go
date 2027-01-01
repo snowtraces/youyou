@@ -39,9 +39,10 @@ func TestStreamFinalResponseSuccess(t *testing.T) {
 		chunks: []model.ChatChunk{
 			{Delta: "hello "},
 			{Delta: "world"},
+			{Usage: &model.Usage{PromptTokens: 12, CompletionTokens: 8, TotalTokens: 20}},
 		},
 	}
-	content, used, err := streamFinalResponse(ctx, p, model.ChatRequest{})
+	content, usage, used, err := streamFinalResponse(ctx, p, model.ChatRequest{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -51,6 +52,9 @@ func TestStreamFinalResponseSuccess(t *testing.T) {
 	if content != "hello world" {
 		t.Fatalf("content = %q, want %q", content, "hello world")
 	}
+	if usage == nil || usage.PromptTokens != 12 || usage.CompletionTokens != 8 || usage.TotalTokens != 20 {
+		t.Fatalf("unexpected usage: %+v", usage)
+	}
 	if len(deltas) != 2 || deltas[0] != "hello " || deltas[1] != "world" {
 		t.Fatalf("unexpected deltas: %#v", deltas)
 	}
@@ -58,7 +62,7 @@ func TestStreamFinalResponseSuccess(t *testing.T) {
 
 func TestStreamFinalResponseFallbackBeforeContent(t *testing.T) {
 	p := &stubStreamProvider{err: errors.New("stream not supported")}
-	_, used, err := streamFinalResponse(context.Background(), p, model.ChatRequest{})
+	_, _, used, err := streamFinalResponse(context.Background(), p, model.ChatRequest{})
 	if used {
 		t.Fatal("expected usedStream=false when stream fails before producing content")
 	}
@@ -74,7 +78,7 @@ func TestStreamFinalResponseNoFallbackAfterPartialContent(t *testing.T) {
 			{Error: errors.New("connection dropped")},
 		},
 	}
-	_, used, err := streamFinalResponse(context.Background(), p, model.ChatRequest{})
+	_, _, used, err := streamFinalResponse(context.Background(), p, model.ChatRequest{})
 	if !used {
 		t.Fatal("expected usedStream=true after partial content was emitted")
 	}

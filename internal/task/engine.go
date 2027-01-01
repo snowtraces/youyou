@@ -630,6 +630,28 @@ func (e *Engine) publish(ev events.Event) {
 	}
 }
 
+func (e *Engine) usageContext(ctx context.Context, taskID, sessionID, stepID, defaultStage string) context.Context {
+	return WithUsage(ctx, func(update UsageUpdate) {
+		stage := strings.TrimSpace(update.Stage)
+		if stage == "" {
+			stage = defaultStage
+		}
+		payload := map[string]any{
+			"stage":             stage,
+			"prompt_tokens":     update.PromptTokens,
+			"completion_tokens": update.CompletionTokens,
+			"total_tokens":      update.TotalTokens,
+		}
+		if update.Model != "" {
+			payload["model"] = update.Model
+		}
+		if stepID != "" {
+			payload["step_id"] = stepID
+		}
+		e.emitWithSession(taskID, sessionID, "task.usage", payload)
+	})
+}
+
 func (e *Engine) progressContext(ctx context.Context, taskID, sessionID, stepID, defaultStage string) context.Context {
 	var (
 		mu      sync.Mutex
