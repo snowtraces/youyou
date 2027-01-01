@@ -1,6 +1,8 @@
 import { useEffect, useRef } from "react";
+import type { CSSProperties } from "react";
 import { AlertTriangle, RefreshCw, X } from "lucide-react";
 import { AppStoreProvider, useAppStore } from "./store/AppStore";
+import { useInspectorWidth } from "./hooks/useInspectorWidth";
 import { useMediaQuery } from "./hooks/useMediaQuery";
 import { BrandMark, Sidebar, Topbar } from "./components/Shell";
 import { ToastViewport } from "./components/ToastViewport";
@@ -95,6 +97,15 @@ function AppFrame() {
   } = useAppStore();
   const compactSidebar = useMediaQuery("(max-width: 1020px)");
   const overlayInspector = useMediaQuery("(max-width: 1399px)");
+  const {
+    inspectorWidth,
+    minInspectorWidth,
+    maxInspectorWidth,
+    isResizing,
+    onResizeStart,
+    onResizeDoubleClick,
+    onResizeKeyDown,
+  } = useInspectorWidth();
   const previousPage = useRef(route.page);
 
   useEffect(() => {
@@ -145,7 +156,10 @@ function AppFrame() {
 
       <div className="app-main">
         <Topbar onMenu={onMenu} />
-        <div className={cx("workspace", showRail && "workspace--rail")}>
+        <div
+          className={cx("workspace", showRail && "workspace--rail")}
+          style={{ "--inspector-width": `${inspectorWidth}px` } as CSSProperties}
+        >
           <main
             id="main-content"
             className={cx("page-scroll", route.page === "chat" && "page-scroll--chat")}
@@ -164,10 +178,24 @@ function AppFrame() {
           {showRail && (
             <>
               <aside
-                className={cx("inspector-rail", inspectorOpen && "is-open")}
+                className={cx("inspector-rail", inspectorOpen && "is-open", isResizing && "is-resizing")}
                 aria-label="任务巡检"
                 aria-hidden={undefined}
               >
+                <div
+                  className={cx("inspector-resizer", isResizing && "is-resizing")}
+                  role="separator"
+                  aria-orientation="vertical"
+                  aria-label="调整任务巡检宽度"
+                  aria-valuemin={minInspectorWidth}
+                  aria-valuemax={maxInspectorWidth}
+                  aria-valuenow={inspectorWidth}
+                  title="拖动调整宽度，双击恢复默认"
+                  tabIndex={0}
+                  onPointerDown={onResizeStart}
+                  onDoubleClick={onResizeDoubleClick}
+                  onKeyDown={onResizeKeyDown}
+                />
                 <header className="inspector-head">
                   <h2>任务巡检</h2>
                   <button
