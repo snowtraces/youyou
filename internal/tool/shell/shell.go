@@ -134,8 +134,9 @@ func (a *Adapter) Execute(ctx context.Context, raw json.RawMessage) (*types.Tool
 		return &types.ToolResult{Success: false, Error: "不支持的 Shell: " + selected}, nil
 	}
 	// Never flash a console window when the desktop app runs a hidden child
-	// shell. stdout/stderr are still captured through the pipes below.
-	hideConsoleWindow(cmd)
+	// shell, and kill the entire child process tree on timeout/cancellation.
+	// stdout/stderr are still captured through the pipes below.
+	configureProcessTree(cmd)
 	cmd.Dir = workDir
 	cmd.Env = mergedEnvironment(in.Env)
 	cmd.Stdin = nil
