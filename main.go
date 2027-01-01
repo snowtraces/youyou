@@ -207,16 +207,35 @@ func runDesktop() error {
 		}
 		resp := result.Response
 		taskID, _ := resp.UserInfo["task_id"].(string)
-		logger.Info("native notification activated", "id", resp.ID, "action", resp.ActionIdentifier, "task_id", taskID)
+		taskSource, _ := resp.UserInfo["task_source"].(string)
+		taskType, _ := resp.UserInfo["task_type"].(string)
+		conversationID, _ := resp.UserInfo["conversation_id"].(string)
+		if taskID != "" && (taskSource == "" || taskType == "" || conversationID == "") {
+			if task, err := core.Store.GetTask(taskID); err == nil && task != nil {
+				if taskSource == "" {
+					taskSource = task.Source
+				}
+				if taskType == "" {
+					taskType = task.TaskType
+				}
+				if conversationID == "" {
+					conversationID = task.ConversationID
+				}
+			}
+		}
+		logger.Info("native notification activated", "id", resp.ID, "action", resp.ActionIdentifier, "task_id", taskID, "task_source", taskSource, "conversation_id", conversationID)
 		showWindow()
 		if resp.ID != "" {
 			if err := core.Notifications.MarkRead(resp.ID); err != nil {
 				logger.Warn("mark notification read failed", "id", resp.ID, "error", err)
 			}
 		}
-		core.Bus.Publish(events.New("notification.clicked", taskID, "", map[string]any{
-			"id":      resp.ID,
-			"task_id": taskID,
+		core.Bus.Publish(events.New("notification.clicked", taskID, conversationID, map[string]any{
+			"id":              resp.ID,
+			"task_id":         taskID,
+			"task_source":     taskSource,
+			"task_type":       taskType,
+			"conversation_id": conversationID,
 		}))
 	})
 

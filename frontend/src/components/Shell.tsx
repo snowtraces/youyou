@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import type { Notification, PageKey } from "../api/types";
 import { errorMessage, formatAgo, pageMeta, cx } from "../lib/format";
+import { resolveNotificationTarget } from "../lib/notification";
 import { useAppStore } from "../store/AppStore";
 
 const NAV_ITEMS: Array<{ page: PageKey; label: string; icon: LucideIcon }> = [
@@ -256,8 +257,24 @@ export function Topbar({ onMenu }: { onMenu: () => void }) {
       if (!ok) return;
     }
     setNotificationsOpen(false);
-    if (notification.task_id) {
-      navigate("tasks", { taskId: notification.task_id });
+    if (!notification.task_id) return;
+    let task = snapshot?.tasks?.find((item) => item.id === notification.task_id);
+    if (!task) {
+      try {
+        const detail = await api.GetTaskDetail(notification.task_id);
+        task = detail?.task;
+      } catch {
+        // Fall back to the tasks page with task_id when detail lookup fails.
+      }
+    }
+    const target = resolveNotificationTarget({
+      taskId: notification.task_id,
+      taskSource: task?.source,
+      taskType: task?.task_type,
+      conversationId: task?.conversation_id,
+    });
+    if (target) {
+      navigate(target.page, target.params);
       await refreshDashboard(true);
     }
   };
@@ -340,13 +357,23 @@ export function Topbar({ onMenu }: { onMenu: () => void }) {
             </div>
           ) : (
             <ul className="notification-list">
-              {notifications.slice(0, 20).map((notification) => (
+              {notifications.slice(0, 20).map((notification) => {
+                const task = notification.task_id
+                  ? snapshot?.tasks?.find((item) => item.id === notification.task_id)
+                  : undefined;
+                const target = resolveNotificationTarget({
+                  taskId: notification.task_id,
+                  taskSource: task?.source,
+                  taskType: task?.task_type,
+                  conversationId: task?.conversation_id,
+                });
+                return (
                 <li key={notification.id}>
                   <button
                     type="button"
                     className={cx("notification-item", !notification.read && "is-unread")}
                     onClick={() => void onNotificationClick(notification)}
-                    aria-label={`${notification.title}${notification.read ? "" : "，未读"}${notification.task_id ? "，点击打开关联任务" : ""}`}
+                    aria-label={`${notification.title}${notification.read ? "" : "，未读"}${target ? `，点击${target.label}` : ""}`}
                   >
                     <span className="notification-item__dot" aria-hidden="true" />
                     <span className="notification-item__body">
@@ -354,7 +381,7 @@ export function Topbar({ onMenu }: { onMenu: () => void }) {
                       <span>{notification.body}</span>
                       <small>
                         {formatAgo(notification.created_at)}
-                        {notification.task_id ? " · 查看任务" : ""}
+                        {target ? ` · ${target.label}` : ""}
                       </small>
                     </span>
                     {!notification.read ? (
@@ -364,7 +391,8 @@ export function Topbar({ onMenu }: { onMenu: () => void }) {
                     )}
                   </button>
                 </li>
-              ))}
+                );
+              })}
             </ul>
           )}
         </div>

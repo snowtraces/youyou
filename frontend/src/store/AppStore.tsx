@@ -22,6 +22,7 @@ import type {
 } from "../api/types";
 import { ACTIVE_TASK_STATUSES } from "../api/types";
 import { errorMessage } from "../lib/format";
+import { resolveNotificationTarget } from "../lib/notification";
 
 export type Theme = "light" | "dark";
 export type ToastKind = "success" | "error" | "info";
@@ -519,6 +520,10 @@ export function AppStoreProvider({
       if (type === "notification.clicked") {
         const id = typeof event.payload?.id === "string" ? event.payload.id : "";
         const taskId = typeof event.payload?.task_id === "string" ? event.payload.task_id : event.task_id || "";
+        const taskSource = typeof event.payload?.task_source === "string" ? event.payload.task_source : "";
+        const taskType = typeof event.payload?.task_type === "string" ? event.payload.task_type : "";
+        const conversationId =
+          typeof event.payload?.conversation_id === "string" ? event.payload.conversation_id : event.session_id || "";
         if (id) {
           setSnapshot((prev) => {
             if (!prev?.notifications) return prev;
@@ -528,8 +533,9 @@ export function AppStoreProvider({
             };
           });
         }
-        if (taskId) {
-          navigate("tasks", { taskId });
+        const target = resolveNotificationTarget({ taskId, taskSource, taskType, conversationId });
+        if (target) {
+          navigate(target.page, target.params);
         }
         return;
       }
