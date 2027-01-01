@@ -59,6 +59,7 @@ export function ChatPage() {
     snapshot,
     activeConversationId,
     messages,
+    streamingMessages,
     messagesFor,
     messagesLoading,
     messagesError,
@@ -130,6 +131,14 @@ export function ChatPage() {
   const tasks = snapshot?.tasks ?? [];
   const taskMap = useMemo(() => new Map<string, Task>(tasks.map((task) => [task.id, task])), [tasks]);
   const loadedMessages = messagesFor === activeConversationId ? messages : [];
+  const activeStreams = useMemo(
+    () =>
+      Object.values(streamingMessages)
+        .filter((item) => item.conversationId === activeConversationId && item.content.length > 0)
+        .sort((a, b) => a.updatedAt - b.updatedAt),
+    [streamingMessages, activeConversationId],
+  );
+  const streamSignature = activeStreams.map((item) => `${item.taskId}:${item.content.length}`).join("|");
   const waitingForMessages = Boolean(activeConversationId) && (messagesLoading || messagesFor !== activeConversationId);
 
   const checkVoiceReady = useCallback(async (): Promise<VoiceReadiness> => {
@@ -197,7 +206,7 @@ export function ChatPage() {
       scroller.scrollTo({ top: scroller.scrollHeight, behavior: reduce ? "auto" : "smooth" });
     }, 60);
     return () => window.clearTimeout(timer);
-  }, [loadedMessages.length, activeConversationId, pendingUser, waitingForMessages]);
+  }, [loadedMessages.length, activeConversationId, pendingUser, waitingForMessages, streamSignature]);
 
   const handleSend = async () => {
     const content = draft.trim();
@@ -540,7 +549,7 @@ export function ChatPage() {
                 )
               }
             />
-          ) : loadedMessages.length === 0 && !pendingUser ? (
+          ) : loadedMessages.length === 0 && activeStreams.length === 0 && !pendingUser ? (
             <div className="chat-empty">
               <p className="chat-empty__title">输入消息，或从示例开始</p>
               <div className="prompt-list" aria-label="示例任务">
@@ -563,6 +572,34 @@ export function ChatPage() {
                   onConvert={() => void convertMessage(message)}
                   onSelectTask={(taskId) => selectTask(taskId)}
                 />
+              ))}
+              {activeStreams.map((stream) => (
+                <article
+                  key={`stream-${stream.taskId}`}
+                  className="message message--assistant message--streaming"
+                  aria-label="正在生成的回复"
+                >
+                  <div className="message__main">
+                    <div className="message__bubble assistant-bubble">
+                      <MarkdownRenderer content={stream.content} />
+                      <span className="stream-cursor" aria-hidden="true" />
+                    </div>
+                    <div className="message__meta">
+                      <span>正在生成…</span>
+                      <button
+                        type="button"
+                        className="message-task-chip"
+                        onClick={() => selectTask(stream.taskId)}
+                        title="在右侧任务巡检中查看"
+                        aria-label="查看关联任务"
+                      >
+                        <ListChecks size={13} aria-hidden="true" />
+                        查看任务
+                        <ArrowUpRight size={12} aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+                </article>
               ))}
               {pendingUser &&
                 (pendingUser.conversationId === activeConversationId ||

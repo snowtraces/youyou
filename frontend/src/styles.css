@@ -1065,6 +1065,22 @@ input[aria-invalid="true"], select[aria-invalid="true"], textarea[aria-invalid="
 }
 .message--pending { opacity: 0.75; }
 .message--pending .user-bubble { border: 1px dashed var(--accent); }
+.stream-cursor {
+  display: inline-block;
+  width: 7px;
+  height: 1.05em;
+  margin-left: 3px;
+  vertical-align: -0.15em;
+  border-radius: 1px;
+  background: var(--accent, var(--teal));
+  animation: stream-blink 1s steps(2, start) infinite;
+}
+@keyframes stream-blink {
+  to { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .stream-cursor { animation: none; opacity: 0.7; }
+}
 .message__meta { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 9px; font-size: 10.5px; color: var(--muted); min-height: 22px; }
 .message--user .message__meta { justify-content: flex-end; }
 .message-task-chip {

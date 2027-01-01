@@ -97,6 +97,13 @@ function isAsyncEventCandidate(type: string): boolean {
   );
 }
 
+export interface StreamingMessage {
+  taskId: string;
+  conversationId: string;
+  content: string;
+  updatedAt: number;
+}
+
 export interface AppStoreValue {
   api: YouyouClient;
   isMock: boolean;
@@ -113,6 +120,7 @@ export interface AppStoreValue {
   selectTask: (taskId: string, options?: { openInspector?: boolean }) => void;
   activeConversationId: string | null;
   messages: Message[];
+  streamingMessages: Record<string, StreamingMessage>;
   messagesFor: string | null;
   messagesLoading: boolean;
   messagesError: string | null;
@@ -156,6 +164,7 @@ export function AppStoreProvider({
   const [theme, setTheme] = useState<Theme>(() => storedTheme() ?? "light");
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [messages, setMessages] = useState<Message[]>([]);
+  const [streamingMessages, setStreamingMessages] = useState<Record<string, StreamingMessage>>({});
   const [messagesFor, setMessagesFor] = useState<string | null>(null);
   const [messagesLoading, setMessagesLoading] = useState(false);
   const [messagesError, setMessagesError] = useState<string | null>(null);
@@ -509,9 +518,50 @@ export function AppStoreProvider({
       }
       if (!isAsyncEventCandidate(type)) return;
 
+      if (type === "message.stream") {
+        const taskId = typeof event.payload?.task_id === "string" ? event.payload.task_id : event.task_id || "";
+        const conversationId =
+          typeof event.payload?.conversation_id === "string" ? event.payload.conversation_id : event.session_id || "";
+        const delta = typeof event.payload?.delta === "string" ? event.payload.delta : "";
+        const reset = event.payload?.reset === true;
+        const done = event.payload?.done === true;
+        if (!taskId) return;
+        setStreamingMessages((prev) => {
+          if (done || reset) {
+            if (!prev[taskId]) return prev;
+            const next = { ...prev };
+            delete next[taskId];
+            return next;
+          }
+          if (!delta) return prev;
+          const existing = prev[taskId];
+          return {
+            ...prev,
+            [taskId]: {
+              taskId,
+              conversationId: conversationId || existing?.conversationId || "",
+              content: (existing?.content ?? "") + delta,
+              updatedAt: event.timestamp || Date.now(),
+            },
+          };
+        });
+        return;
+      }
+
       if (type === "message.created" || type === "message.updated") {
         const message = extractMessage(event);
         const active = activeConversationIdRef.current;
+        if (message && message.role === "assistant" && message.task_id) {
+          setStreamingMessages((prev) => {
+            if (!prev[message.task_id!]) return prev;
+            const next = { ...prev };
+            delete next[message.task_id!];
+            return next;
+          });
+          if (active && message.conversation_id === active) {
+            appendMessage(message);
+          }
+        }
         if (active && (event.session_id === active || message?.conversation_id === active)) {
           pendingRefreshRef.current.messages = true;
         }
@@ -566,7 +616,7 @@ export function AppStoreProvider({
         refreshTimerRef.current = null;
       }
     };
-  }, [api, toast]);
+  }, [api, toast, appendMessage]);
 
   const value = useMemo<AppStoreValue>(
     () => ({
@@ -585,6 +635,7 @@ export function AppStoreProvider({
       selectTask,
       activeConversationId,
       messages,
+      streamingMessages,
       messagesFor,
       messagesLoading,
       messagesError,
@@ -609,7 +660,7 @@ export function AppStoreProvider({
     }),
     [
       api, isMock, snapshot, loading, loadError, refreshDashboard, settings, saveSettings, theme,
-      changeTheme, route, navigate, selectTask, activeConversationId, messages, messagesFor,
+      changeTheme, route, navigate, selectTask, activeConversationId, messages, streamingMessages, messagesFor,
       messagesLoading, messagesError, refreshMessages, appendMessage, recordSentMessage, taskDetail,
       taskLoading, taskError, selectedTaskId, refreshTaskDetail, inspectorOpen, markNotificationRead,
       toast, toasts, dismissToast, navOpen, sidebarCollapsed,

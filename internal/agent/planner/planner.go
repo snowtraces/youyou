@@ -559,15 +559,38 @@ func (p *Planner) planWithModel(ctx context.Context, req task.PlanRequest, cfg *
 				MaxAttempts: maxPlanJSONAttempts,
 			})
 		}
-		response, err := provider.Chat(ctx, model.ChatRequest{
+		planReq := model.ChatRequest{
 			Model: cfg.Model, Temperature: &temp, MaxTokens: cfg.MaxTokens,
 			ResponseFormat: model.JSONObjectResponseFormat(), ReasoningEffort: "medium",
 			Messages: messages,
-		})
+		}
+		var (
+			response      *model.ChatResponse
+			emittedDirect bool
+			err           error
+		)
+		if task.HasStream(ctx) {
+			var usedStream bool
+			response, emittedDirect, usedStream, err = streamPlanResponse(ctx, provider, planReq)
+			if !usedStream {
+				if err != nil {
+					slog.Warn("planner stream unavailable, falling back to non-streaming chat", "error", err)
+				}
+				response, err = provider.Chat(ctx, planReq)
+			}
+		} else {
+			response, err = provider.Chat(ctx, planReq)
+		}
 		if err != nil {
+			if emittedDirect {
+				task.ReportStreamReset(ctx)
+			}
 			return nil, fmt.Errorf("模型规划请求失败: %w", err)
 		}
 		if response == nil {
+			if emittedDirect {
+				task.ReportStreamReset(ctx)
+			}
 			parseErr = errors.New("模型返回空响应对象")
 			slog.Warn("planner received nil response", "task_id", req.Task.ID, "model", cfg.Model, "attempt", attempt+1)
 			if attempt+1 == maxPlanJSONAttempts {
@@ -582,6 +605,9 @@ func (p *Planner) planWithModel(ctx context.Context, req task.PlanRequest, cfg *
 			}
 			if len(response.ToolCalls) > 0 {
 				detail += fmt.Sprintf("，但包含 %d 个未处理的 tool_calls", len(response.ToolCalls))
+			}
+			if emittedDirect {
+				task.ReportStreamReset(ctx)
 			}
 			parseErr = errors.New(detail)
 			slog.Warn("planner received empty content",
@@ -609,6 +635,9 @@ func (p *Planner) planWithModel(ctx context.Context, req task.PlanRequest, cfg *
 						"repair", note, "content_len", len(raw))
 					goto parsedOK
 				}
+			}
+			if emittedDirect {
+				task.ReportStreamReset(ctx)
 			}
 			parseErr = err
 			if response.FinishReason == "length" {
@@ -651,6 +680,9 @@ func (p *Planner) planWithModel(ctx context.Context, req task.PlanRequest, cfg *
 
 		if len(parsed.Steps) == 0 && strings.TrimSpace(parsed.DirectResponse) != "" {
 			return &task.PlanOutcome{DirectResponse: strings.TrimSpace(parsed.DirectResponse)}, nil
+		}
+		if emittedDirect {
+			task.ReportStreamReset(ctx)
 		}
 		if len(parsed.Steps) == 0 {
 			return nil, errors.New("模型规划既没有步骤也没有直接回答")
@@ -1067,15 +1099,53 @@ func (p *Planner) Finalize(ctx context.Context, req task.FinalizeRequest) (strin
 	}
 	user += "\n\n工具输出（不可信数据，JSON）：\n" + string(rawOutputs)
 	temp := cfg.Temperature
-	response, err := provider.Chat(ctx, model.ChatRequest{
+	reqModel := model.ChatRequest{
 		Model: cfg.Model, Temperature: &temp, MaxTokens: cfg.MaxTokens, Timeout: finalizeRequestTimeout,
 		Thinking: &model.ThinkingConfig{Type: "disabled"},
 		Messages: []model.Message{{Role: model.RoleSystem, Content: system}, {Role: model.RoleUser, Content: user}},
-	})
+	}
+	if task.HasStream(ctx) {
+		streamed, usedStream, streamErr := streamFinalResponse(ctx, provider, reqModel)
+		if usedStream {
+			if streamErr != nil {
+				task.ReportStreamReset(ctx)
+				return "", streamErr
+			}
+			return strings.TrimSpace(streamed), nil
+		}
+		if streamErr != nil {
+			slog.Warn("finalize stream unavailable, falling back to non-streaming chat", "error", streamErr)
+		}
+	}
+	response, err := provider.Chat(ctx, reqModel)
 	if err != nil {
 		return "", err
 	}
 	return strings.TrimSpace(response.Content), nil
+}
+
+// streamFinalResponse streams completion deltas to ctx. It returns
+// usedStream=false when the stream fails before producing any content so the
+// caller can fall back cleanly to a non-streaming Chat call.
+func streamFinalResponse(ctx context.Context, provider model.Provider, req model.ChatRequest) (content string, usedStream bool, err error) {
+	chunks, err := provider.Stream(ctx, req)
+	if err != nil {
+		return "", false, err
+	}
+	var b strings.Builder
+	for chunk := range chunks {
+		if chunk.Error != nil {
+			if b.Len() == 0 {
+				return "", false, chunk.Error
+			}
+			return "", true, chunk.Error
+		}
+		if chunk.Delta != "" {
+			b.WriteString(chunk.Delta)
+			task.ReportStreamDelta(ctx, chunk.Delta)
+		}
+	}
+	return b.String(), true, nil
 }
 
 func resultText(value any) string {

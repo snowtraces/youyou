@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/snowtraces/youyou/internal/security"
+	"github.com/snowtraces/youyou/internal/tool"
 	"github.com/snowtraces/youyou/pkg/types"
 )
 
@@ -391,7 +392,26 @@ func (a *runtime) start(ctx context.Context, req Request, resumeID string) (stri
 
 func (a *runtime) runSession(ctx context.Context, s *session, inv invocation, timeout time.Duration) {
 	defer s.cancel()
-	out := runInvocation(ctx, inv, a.cfg)
+	tool.ReportProgress(ctx, tool.ProgressUpdate{
+		Stage:   "external",
+		Message: "已启动 " + a.display + " 子进程",
+		Detail:  s.workDir,
+	})
+	var onLine func(string)
+	if a.display != "" {
+		onLine = func(line string) {
+			msg, detail, ok := summarizeExternalLine(a.display, line)
+			if !ok {
+				return
+			}
+			tool.ReportProgress(ctx, tool.ProgressUpdate{
+				Stage:   "external",
+				Message: msg,
+				Detail:  detail,
+			})
+		}
+	}
+	out := runInvocationWithProgress(ctx, inv, a.cfg, onLine)
 	completedAt := time.Now()
 	result := a.buildResult(s, out, timeout, completedAt)
 	a.mu.Lock()

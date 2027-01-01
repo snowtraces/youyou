@@ -38,7 +38,10 @@ func (e *Engine) planAndExecute(ctx context.Context, task *types.Task) {
 			messages = history
 		}
 	}
-	outcome, err := e.planner.Plan(e.progressContext(ctx, task.ID, task.ConversationID, "", "planning"), PlanRequest{Task: task, Messages: messages})
+	progressCtx := e.progressContext(ctx, task.ID, task.ConversationID, "", "planning")
+	streamCtx, finishStream := e.streamContext(progressCtx, task.ID, task.ConversationID)
+	outcome, err := e.planner.Plan(streamCtx, PlanRequest{Task: task, Messages: messages})
+	finishStream(true)
 	if err != nil {
 		if e.isStopping() {
 			return
@@ -829,9 +832,14 @@ func (e *Engine) finalizeSuccess(ctx context.Context, taskID, continuationReason
 		e.emitWithSession(taskID, task.ConversationID, "task.finalizing", map[string]any{
 			"message": "正在汇总执行结果并生成最终回复",
 		})
-		content, _ = e.planner.Finalize(e.progressContext(ctx, taskID, task.ConversationID, "", "finalizing"), FinalizeRequest{
+		progressCtx := e.progressContext(ctx, taskID, task.ConversationID, "", "finalizing")
+		streamCtx, finishStream := e.streamContext(progressCtx, taskID, task.ConversationID)
+		content, _ = e.planner.Finalize(streamCtx, FinalizeRequest{
 			Task: task, Steps: steps, DeliverableState: state, ContinuationReason: continuationReason,
 		})
+		// Emit done so any live UI bubble clears cleanly even if Finalize
+		// returned empty or the task is stopping before completeTask runs.
+		finishStream(true)
 	}
 	if e.isStopping() || ctx.Err() != nil {
 		return
