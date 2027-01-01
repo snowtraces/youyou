@@ -34,6 +34,7 @@ import { Button, ConfirmDialog, EmptyState, InlineNotice, Modal, SkeletonRows } 
 import { useVoiceInput, type VoiceReadiness } from "../hooks/useVoiceInput";
 import { useAppStore } from "../store/AppStore";
 import { cx, errorMessage, formatTime, taskStatusMeta } from "../lib/format";
+import { normalizeWorkspacePath, workspaceDisplayName } from "../lib/workspace";
 
 const SAMPLE_PROMPTS = [
   "把这周的产品例会记录整理成行动清单，标出负责人和截止时间。",
@@ -44,15 +45,6 @@ const SAMPLE_PROMPTS = [
 interface PendingUser {
   content: string;
   conversationId: string | null;
-}
-
-function normalizeWorkspacePath(path: string): string {
-  return path.trim().replace(/[\\/]+$/, "").toLowerCase();
-}
-
-function workspaceDisplayName(path: string): string {
-  const segments = path.trim().replace(/[\\/]+$/, "").split(/[\\/]/);
-  return segments[segments.length - 1] || "工作区";
 }
 
 export function ChatPage() {

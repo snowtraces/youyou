@@ -1,9 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Bell,
   Brain,
   CalendarClock,
   CheckCheck,
+  ChevronDown,
+  ChevronRight,
+  FolderOpen,
   Inbox,
   LayoutDashboard,
   ListChecks,
@@ -11,15 +14,24 @@ import {
   MessageSquare,
   Pin,
   Plus,
+  Search,
   Settings,
   ShieldAlert,
   Wrench,
   X,
   type LucideIcon,
 } from "lucide-react";
-import type { Notification, PageKey } from "../api/types";
+import type { Conversation, Notification, PageKey } from "../api/types";
 import { errorMessage, formatAgo, pageMeta, cx } from "../lib/format";
 import { resolveNotificationTarget } from "../lib/notification";
+import {
+  CONVERSATIONS_PAGE_STEP,
+  DEFAULT_EXPANDED_WORKSPACES,
+  MAX_CONVERSATIONS_PER_WORKSPACE,
+  WORKSPACES_PAGE_STEP,
+  groupConversationsByWorkspace,
+  workspaceDisplayName,
+} from "../lib/workspace";
 import { useAppStore } from "../store/AppStore";
 
 const NAV_ITEMS: Array<{ page: PageKey; label: string; icon: LucideIcon }> = [
@@ -31,6 +43,40 @@ const NAV_ITEMS: Array<{ page: PageKey; label: string; icon: LucideIcon }> = [
   { page: "tools", label: "工具", icon: Wrench },
   { page: "settings", label: "设置", icon: Settings },
 ];
+
+interface ConversationSearchResult {
+  conversation: Conversation;
+  snippet?: string;
+}
+
+function makeSnippet(content: string, query: string, radius = 20): string {
+  const compact = content.replace(/\s+/g, " ").trim();
+  const lower = compact.toLowerCase();
+  const needle = query.toLowerCase();
+  const idx = lower.indexOf(needle);
+  if (idx === -1) return compact.length > radius * 2 ? `${compact.slice(0, radius * 2)}…` : compact;
+  const start = Math.max(0, idx - radius);
+  const end = Math.min(compact.length, idx + query.length + radius);
+  const prefix = start > 0 ? "…" : "";
+  const suffix = end < compact.length ? "…" : "";
+  return `${prefix}${compact.slice(start, end)}${suffix}`;
+}
+
+function renderHighlighted(text: string, query: string) {
+  const needle = query.trim();
+  if (!needle) return text;
+  const lower = text.toLowerCase();
+  const qLower = needle.toLowerCase();
+  const idx = lower.indexOf(qLower);
+  if (idx === -1) return text;
+  return (
+    <>
+      {text.slice(0, idx)}
+      <mark className="conv-search-mark">{text.slice(idx, idx + needle.length)}</mark>
+      {text.slice(idx + needle.length)}
+    </>
+  );
+}
 
 export function BrandMark({ size = 28 }: { size?: number }) {
   return (
@@ -54,11 +100,100 @@ export function Sidebar() {
     isMock,
   } = useAppStore();
   const [creating, setCreating] = useState(false);
+  const [visibleWorkspaces, setVisibleWorkspaces] = useState(DEFAULT_EXPANDED_WORKSPACES);
+  const [toggledWorkspaces, setToggledWorkspaces] = useState<Record<string, boolean>>({});
+  const [shownPerWorkspace, setShownPerWorkspace] = useState<Record<string, number>>({});
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [contentSnippets, setContentSnippets] = useState<Record<string, string>>({});
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const searchSeqRef = useRef(0);
   const pendingApprovals = snapshot?.approvals?.filter((item) => item.status === "pending").length ?? 0;
   const running = (snapshot?.health.status || "running") === "running";
-  const conversations = [...(snapshot?.conversations ?? [])]
-    .sort((a, b) => b.updated_at - a.updated_at)
-    .slice(0, 6);
+  const allConversations = useMemo(() => snapshot?.conversations ?? [], [snapshot?.conversations]);
+  const workspaceGroups = useMemo(
+    () => groupConversationsByWorkspace(allConversations),
+    [allConversations],
+  );
+  const trimmedSearch = searchQuery.trim();
+  const isSearchActive = searchOpen && trimmedSearch.length > 0;
+
+  useEffect(() => {
+    if (!searchOpen) return;
+    window.requestAnimationFrame(() => searchInputRef.current?.focus());
+  }, [searchOpen]);
+
+  useEffect(() => {
+    if (!searchOpen || !trimmedSearch) {
+      searchSeqRef.current += 1;
+      setContentSnippets({});
+      setSearching(false);
+      setSearchError(null);
+      return;
+    }
+    const seq = ++searchSeqRef.current;
+    setSearching(true);
+    setSearchError(null);
+    const timer = window.setTimeout(() => {
+      void api
+        .SearchMessages(trimmedSearch, 60)
+        .then((messages) => {
+          if (seq !== searchSeqRef.current) return;
+          const snippets: Record<string, string> = {};
+          for (const message of messages ?? []) {
+            if (!message.conversation_id || message.conversation_id in snippets) continue;
+            snippets[message.conversation_id] = makeSnippet(message.content, trimmedSearch);
+          }
+          setContentSnippets(snippets);
+        })
+        .catch((error) => {
+          if (seq !== searchSeqRef.current) return;
+          setContentSnippets({});
+          setSearchError(errorMessage(error));
+        })
+        .finally(() => {
+          if (seq === searchSeqRef.current) setSearching(false);
+        });
+    }, 220);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [api, searchOpen, trimmedSearch]);
+
+  const searchResults = useMemo<ConversationSearchResult[]>(() => {
+    if (!isSearchActive) return [];
+    const needle = trimmedSearch.toLowerCase();
+    return allConversations
+      .filter((conv) => conv.title.toLowerCase().includes(needle) || conv.id in contentSnippets)
+      .sort((a, b) => {
+        const aTitle = a.title.toLowerCase().includes(needle) ? 1 : 0;
+        const bTitle = b.title.toLowerCase().includes(needle) ? 1 : 0;
+        if (aTitle !== bTitle) return bTitle - aTitle;
+        return b.updated_at - a.updated_at;
+      })
+      .map((conversation) => ({
+        conversation,
+        snippet: contentSnippets[conversation.id],
+      }));
+  }, [allConversations, contentSnippets, isSearchActive, trimmedSearch]);
+
+  const closeSearch = () => {
+    setSearchOpen(false);
+    setSearchQuery("");
+    setContentSnippets({});
+    setSearchError(null);
+    setSearching(false);
+  };
+  const shownWorkspaceGroups = workspaceGroups.slice(0, visibleWorkspaces);
+  const remainingWorkspaces = workspaceGroups.length - shownWorkspaceGroups.length;
+  const isWorkspaceExpanded = (key: string, index: number) =>
+    key in toggledWorkspaces ? toggledWorkspaces[key] : index < DEFAULT_EXPANDED_WORKSPACES;
+  const toggleWorkspace = (key: string, index: number) => {
+    const expanded = isWorkspaceExpanded(key, index);
+    setToggledWorkspaces((prev) => ({ ...prev, [key]: !expanded }));
+  };
 
   const createConversation = async () => {
     if (creating) return;
@@ -118,44 +253,177 @@ export function Sidebar() {
         <section className="sidebar-conversations" aria-label="最近对话">
           <div className="sidebar-conv-head">
             <span className="sidebar-label">最近对话</span>
-            <button
-              type="button"
-              className="mini-plus"
-              aria-label="新建对话"
-              title="新建对话"
-              onClick={() => void createConversation()}
-              disabled={creating}
-            >
-              <Plus size={13} aria-hidden="true" />
-            </button>
+            <div className="sidebar-conv-actions">
+              <button
+                type="button"
+                className={cx("mini-plus", searchOpen && "is-active")}
+                aria-label="搜索对话"
+                aria-pressed={searchOpen}
+                title="搜索标题和会话内容"
+                onClick={() => (searchOpen ? closeSearch() : setSearchOpen(true))}
+              >
+                <Search size={13} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className="mini-plus"
+                aria-label="新建对话"
+                title="新建对话"
+                onClick={() => void createConversation()}
+                disabled={creating}
+              >
+                <Plus size={13} aria-hidden="true" />
+              </button>
+            </div>
           </div>
-          {conversations.length === 0 ? (
+          {searchOpen && (
+            <div className="sidebar-search">
+              <Search size={12} className="sidebar-search__icon" aria-hidden="true" />
+              <input
+                ref={searchInputRef}
+                type="search"
+                className="sidebar-search__input"
+                value={searchQuery}
+                onChange={(event) => setSearchQuery(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") closeSearch();
+                }}
+                placeholder="搜索标题或会话内容…"
+                aria-label="搜索标题或会话内容"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  className="sidebar-search__clear"
+                  aria-label="清空搜索"
+                  onClick={() => {
+                    setSearchQuery("");
+                    searchInputRef.current?.focus();
+                  }}
+                >
+                  <X size={12} aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          )}
+          {isSearchActive ? (
+            <div className="conv-list" aria-label="搜索结果">
+              {searching && searchResults.length === 0 ? (
+                <p className="sidebar-empty">正在搜索…</p>
+              ) : searchError && searchResults.length === 0 ? (
+                <p className="sidebar-empty">{searchError}</p>
+              ) : searchResults.length === 0 ? (
+                <p className="sidebar-empty">未找到匹配的对话</p>
+              ) : (
+                searchResults.map(({ conversation, snippet }) => {
+                  const active = route.page === "chat" && activeConversationId === conversation.id;
+                  const wsLabel =
+                    conversation.workspace_is_default || !conversation.workspace?.trim()
+                      ? "默认工作区"
+                      : workspaceDisplayName(conversation.workspace);
+                  return (
+                    <button
+                      key={conversation.id}
+                      type="button"
+                      className={cx("conv-item", active && "is-active")}
+                      onClick={() => navigate("chat", { conversationId: conversation.id })}
+                      title={conversation.title}
+                    >
+                      <span className="conv-item__body">
+                        <span className="conv-item__title">
+                          {renderHighlighted(conversation.title, trimmedSearch)}
+                        </span>
+                        {snippet && (
+                          <span className="conv-item__snippet">
+                            {renderHighlighted(snippet, trimmedSearch)}
+                          </span>
+                        )}
+                        <span className="conv-item__meta">
+                          {wsLabel} · {conversation.message_count} 条 · {formatAgo(conversation.updated_at)}
+                        </span>
+                      </span>
+                      {conversation.pinned && <Pin size={11} className="conv-pin" aria-label="已置顶" />}
+                    </button>
+                  );
+                })
+              )}
+              {searching && searchResults.length > 0 && (
+                <p className="sidebar-search__status">正在匹配会话内容…</p>
+              )}
+            </div>
+          ) : workspaceGroups.length === 0 ? (
             <p className="sidebar-empty">暂无对话</p>
           ) : (
             <div className="conv-list">
-              {conversations.map((conversation) => {
-                const active = route.page === "chat" && activeConversationId === conversation.id;
+              {shownWorkspaceGroups.map((group, index) => {
+                const expanded = isWorkspaceExpanded(group.key, index);
+                const shownCount = shownPerWorkspace[group.key] ?? MAX_CONVERSATIONS_PER_WORKSPACE;
+                const visibleConversations = group.conversations.slice(0, shownCount);
+                const remainingConversations = group.totalCount - visibleConversations.length;
                 return (
-                  <button
-                    key={conversation.id}
-                    type="button"
-                    className={cx("conv-item", active && "is-active")}
-                    onClick={() => navigate("chat", { conversationId: conversation.id })}
-                    title={conversation.title}
-                  >
-                    <span className="conv-item__body">
-                      <span className="conv-item__title">{conversation.title}</span>
-                      <span className="conv-item__meta">
-                        {conversation.message_count} 条 · {formatAgo(conversation.updated_at)}
+                  <div key={group.key} className="sidebar-ws-group">
+                    <button
+                      type="button"
+                      className={cx("sidebar-ws-header", expanded && "is-expanded")}
+                      aria-expanded={expanded}
+                      onClick={() => toggleWorkspace(group.key, index)}
+                      title={group.path || "默认工作区"}
+                    >
+                      <span className="sidebar-ws-chevron" aria-hidden="true">
+                        {expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
                       </span>
-                    </span>
-                    {conversation.pinned && <Pin size={11} className="conv-pin" aria-label="已置顶" />}
-                  </button>
+                      <FolderOpen size={12} className="sidebar-ws-icon" aria-hidden="true" />
+                      <span className="sidebar-ws-name">{group.name}</span>
+                      <span className="sidebar-ws-count">{group.totalCount}</span>
+                    </button>
+                    {expanded && (
+                      <div className="sidebar-ws-items">
+                        {visibleConversations.map((conversation) => {
+                          const active = route.page === "chat" && activeConversationId === conversation.id;
+                          return (
+                            <button
+                              key={conversation.id}
+                              type="button"
+                              className={cx("conv-item sidebar-ws-item", active && "is-active")}
+                              onClick={() => navigate("chat", { conversationId: conversation.id })}
+                              title={conversation.title}
+                            >
+                              <span className="conv-item__body">
+                                <span className="conv-item__title">{conversation.title}</span>
+                                <span className="conv-item__meta">
+                                  {conversation.message_count} 条 · {formatAgo(conversation.updated_at)}
+                                </span>
+                              </span>
+                              {conversation.pinned && <Pin size={11} className="conv-pin" aria-label="已置顶" />}
+                            </button>
+                          );
+                        })}
+                        {remainingConversations > 0 && (
+                          <button
+                            type="button"
+                            className="sidebar-ws-more"
+                            onClick={() =>
+                              setShownPerWorkspace((prev) => ({
+                                ...prev,
+                                [group.key]: shownCount + CONVERSATIONS_PAGE_STEP,
+                              }))
+                            }
+                          >
+                            查看更多（+{Math.min(CONVERSATIONS_PAGE_STEP, remainingConversations)}，剩 {remainingConversations} 条）
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 );
               })}
-              {(snapshot?.conversations?.length ?? 0) > 6 && (
-                <button type="button" className="all-conversations" onClick={() => navigate("chat")}>
-                  查看全部 {snapshot?.conversations?.length} 个对话
+              {remainingWorkspaces > 0 && (
+                <button
+                  type="button"
+                  className="all-conversations"
+                  onClick={() => setVisibleWorkspaces((prev) => prev + WORKSPACES_PAGE_STEP)}
+                >
+                  查看后续 {Math.min(WORKSPACES_PAGE_STEP, remainingWorkspaces)} 个工作区（剩 {remainingWorkspaces} 个）
                 </button>
               )}
             </div>
