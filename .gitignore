@@ -6,6 +6,7 @@
 bin/
 
 # Build, dependency and generated output
+.gradle/
 node_modules/
 dist/
 frontend/dist/
