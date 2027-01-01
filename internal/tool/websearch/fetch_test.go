@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -141,5 +142,67 @@ func TestFetcherReportsStatusTypeAndAddressFailures(t *testing.T) {
 	private := fetch(t, strict, map[string]any{"url": server.URL})
 	if private.Success || !strings.Contains(private.Error, "本机或内网") {
 		t.Fatalf("loopback target must be rejected by default: %+v", private)
+	}
+}
+
+func TestFetcherRetries403WithEnhancedHeaders(t *testing.T) {
+	var attempts int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts++
+		if strings.Contains(r.UserAgent(), "YOUYOU/") {
+			t.Errorf("User-Agent must not expose bot token: %q", r.UserAgent())
+		}
+		if r.Header.Get("Referer") == "" {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte("forbidden"))
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte("<html><head><title>重试成功</title></head><body><p>成功绕过基础请求头限制</p></body></html>"))
+	}))
+	defer server.Close()
+
+	fetcher := NewFetcher()
+	fetcher.skipHostCheck = true
+	result := fetch(t, fetcher, map[string]any{"url": server.URL})
+	if !result.Success || !strings.Contains(result.Output, "成功绕过基础请求头限制") {
+		t.Fatalf("expected 403 retry to succeed, got %+v", result)
+	}
+	if attempts != 2 {
+		t.Fatalf("expected 2 attempts, got %d", attempts)
+	}
+}
+
+func TestFetcherUsesConfiguredProxy(t *testing.T) {
+	var proxyHit bool
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proxyHit = true
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte("<html><head><title>代理页面</title></head><body><p>通过代理读取成功</p></body></html>"))
+	}))
+	defer proxy.Close()
+
+	proxyURL, err := url.Parse(proxy.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fetcher := NewFetcher()
+	fetcher.proxyFunc = func(_ *http.Request) (*url.URL, error) {
+		return proxyURL, nil
+	}
+	fetcher.proxyClient = fetcher.newProxyClient()
+
+	result := fetch(t, fetcher, map[string]any{"url": "http://example.com/test"})
+	if !proxyHit {
+		t.Fatalf("expected request to go through configured proxy")
+	}
+	if !result.Success || !strings.Contains(result.Output, "通过代理读取成功") {
+		t.Fatalf("expected proxy fetch to succeed, got %+v", result)
+	}
+
+	// Even with a proxy configured, explicit localhost targets remain blocked.
+	local := fetch(t, fetcher, map[string]any{"url": "http://127.0.0.1:8080/secret"})
+	if local.Success || !strings.Contains(local.Error, "本机或内网") {
+		t.Fatalf("loopback target must stay blocked even via proxy: %+v", local)
 	}
 }

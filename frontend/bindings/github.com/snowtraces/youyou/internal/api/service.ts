@@ -56,6 +56,10 @@ export function DeleteSchedule(id: string): $CancellablePromise<void> {
     return $Call.ByID(772239160, id);
 }
 
+export function DetectLocalProxies(): $CancellablePromise<types$0.DetectedProxy[] | null> {
+    return $Call.ByID(2481041160);
+}
+
 export function GetConversation(id: string): $CancellablePromise<types$0.Conversation | null> {
     return $Call.ByID(3215957481, id);
 }

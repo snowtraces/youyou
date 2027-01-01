@@ -532,6 +532,21 @@ type AppSettings struct {
 	// legacy stored settings (without the field) distinguishable from an
 	// explicit opt-out.
 	MemoryAutoConsolidate *bool `json:"memory_auto_consolidate,omitempty"`
+	// HTTPProxy optionally overrides HTTP_PROXY/HTTPS_PROXY for web tools
+	// (e.g. "http://127.0.0.1:7890" or "socks5://127.0.0.1:7890"). When empty,
+	// web tools fall back to environment proxy variables.
+	HTTPProxy string `json:"http_proxy,omitempty"`
+	// NoProxy is an optional comma-separated list of hosts bypassing HTTPProxy.
+	NoProxy string `json:"no_proxy,omitempty"`
+}
+
+// DetectedProxy describes a candidate local or system HTTP/SOCKS proxy found
+// by probing environment variables, OS settings, and common local ports.
+type DetectedProxy struct {
+	URL    string `json:"url"`
+	Label  string `json:"label"`
+	Source string `json:"source"` // "system" | "env" | "port"
+	Scheme string `json:"scheme"` // "http" | "https" | "socks5" | "socks5h"
 }
 
 type HealthStatus struct {

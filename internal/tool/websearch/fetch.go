@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/net/html"
@@ -33,17 +34,33 @@ const (
 // text and links. Without a first-class reader the planner could only leave a
 // search summary to the user or hand-roll a fragile PowerShell scraper.
 type Fetcher struct {
+	mu            sync.RWMutex
 	client        *http.Client
+	proxyClient   *http.Client
+	proxyFunc     func(*http.Request) (*url.URL, error)
 	skipHostCheck bool
 }
 
 func NewFetcher() *Fetcher {
-	fetcher := &Fetcher{}
-	fetcher.client = fetcher.newClient()
+	fetcher := &Fetcher{
+		proxyFunc: http.ProxyFromEnvironment,
+	}
+	fetcher.client = fetcher.newDirectClient()
+	fetcher.proxyClient = fetcher.newProxyClient()
 	return fetcher
 }
 
-func (f *Fetcher) newClient() *http.Client {
+// SetProxy updates the proxy configuration used by subsequent web.fetch calls.
+// Empty rawProxy falls back to environment proxy variables.
+func (f *Fetcher) SetProxy(rawProxy, noProxy string) {
+	fn := NewProxyFunc(rawProxy, noProxy)
+	f.mu.Lock()
+	f.proxyFunc = fn
+	f.proxyClient = f.newProxyClientLocked(fn)
+	f.mu.Unlock()
+}
+
+func (f *Fetcher) newDirectClient() *http.Client {
 	return &http.Client{
 		Timeout: defaultFetchTimeout,
 		Transport: &http.Transport{
@@ -51,24 +68,88 @@ func (f *Fetcher) newClient() *http.Client {
 			// connects to the exact public IP that passed validation. This
 			// prevents DNS rebinding from turning a public hostname into a
 			// loopback/private target between the check and the request.
+			Proxy:                 nil,
 			DialContext:           f.dialContext,
 			TLSHandshakeTimeout:   10 * time.Second,
 			ResponseHeaderTimeout: 25 * time.Second,
 			IdleConnTimeout:       30 * time.Second,
 			ForceAttemptHTTP2:     true,
 		},
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 5 {
-				return errors.New("重定向次数过多")
-			}
-			if !f.skipHostCheck {
-				if err := validateFetchURL(req.Context(), req.URL); err != nil {
-					return err
-				}
-			}
-			return nil
-		},
+		CheckRedirect: f.checkRedirect,
 	}
+}
+
+func (f *Fetcher) newProxyClient() *http.Client {
+	f.mu.RLock()
+	proxyFn := f.proxyFunc
+	f.mu.RUnlock()
+	return f.newProxyClientLocked(proxyFn)
+}
+
+func (f *Fetcher) newProxyClientLocked(proxyFn func(*http.Request) (*url.URL, error)) *http.Client {
+	if proxyFn == nil {
+		proxyFn = http.ProxyFromEnvironment
+	}
+	return &http.Client{
+		Timeout: defaultFetchTimeout,
+		Transport: &http.Transport{
+			Proxy:                 proxyFn,
+			DialContext:           (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+			TLSHandshakeTimeout:   10 * time.Second,
+			ResponseHeaderTimeout: 25 * time.Second,
+			IdleConnTimeout:       30 * time.Second,
+			ForceAttemptHTTP2:     true,
+		},
+		CheckRedirect: f.checkRedirect,
+	}
+}
+
+func (f *Fetcher) checkRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 5 {
+		return errors.New("重定向次数过多")
+	}
+	if !f.skipHostCheck {
+		if err := validateFetchURL(req.Context(), req.URL, f.usesProxy(req)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (f *Fetcher) usesProxy(req *http.Request) bool {
+	f.mu.RLock()
+	fn := f.proxyFunc
+	f.mu.RUnlock()
+	if fn == nil || req == nil {
+		return false
+	}
+	proxyURL, err := fn(req)
+	return err == nil && proxyURL != nil
+}
+
+func (f *Fetcher) clientFor(req *http.Request) (*http.Client, bool) {
+	if f.usesProxy(req) {
+		f.mu.RLock()
+		pc := f.proxyClient
+		f.mu.RUnlock()
+		if pc == nil {
+			pc = f.newProxyClient()
+			f.mu.Lock()
+			f.proxyClient = pc
+			f.mu.Unlock()
+		}
+		return pc, true
+	}
+	f.mu.RLock()
+	dc := f.client
+	f.mu.RUnlock()
+	if dc == nil {
+		dc = f.newDirectClient()
+		f.mu.Lock()
+		f.client = dc
+		f.mu.Unlock()
+	}
+	return dc, false
 }
 
 func (f *Fetcher) dialContext(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -155,36 +236,56 @@ func (f *Fetcher) Execute(ctx context.Context, raw json.RawMessage) (*types.Tool
 	if parsed.User != nil {
 		return failure(errors.New("url 不能包含用户名或密码")), nil
 	}
-	if !f.skipHostCheck {
-		if err := validateFetchURL(ctx, parsed); err != nil {
-			return failure(err), nil
-		}
-	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, parsed.String(), nil)
+	probeReq, err := http.NewRequestWithContext(ctx, http.MethodGet, parsed.String(), nil)
 	if err != nil {
 		return failure(fmt.Errorf("构造网页读取请求失败: %w", err)), nil
 	}
-	request.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36 YOUYOU/1.0")
-	request.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,text/plain;q=0.8,*/*;q=0.1")
-	request.Header.Set("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.6")
-	client := f.client
-	if client == nil {
-		client = f.newClient()
+	client, viaProxy := f.clientFor(probeReq)
+	if !f.skipHostCheck {
+		if err := validateFetchURL(ctx, parsed, viaProxy); err != nil {
+			return failure(err), nil
+		}
 	}
 	tool.ReportProgress(ctx, tool.ProgressUpdate{
 		Stage:   "web.fetch",
-		Message: "正在请求网页正文",
+		Message: map[bool]string{true: "正在通过代理请求网页正文", false: "正在请求网页正文"}[viaProxy],
 		Detail:  parsed.String(),
 	})
-	response, err := client.Do(request)
-	if err != nil {
-		if ctx.Err() != nil {
-			return failure(errors.New("网页读取已取消或超时")), nil
+	var response *http.Response
+	for attempt := 0; attempt < 2; attempt++ {
+		request, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, parsed.String(), nil)
+		if reqErr != nil {
+			return failure(fmt.Errorf("构造网页读取请求失败: %w", reqErr)), nil
 		}
-		return failure(fmt.Errorf("网页读取失败: %w", err)), nil
+		applyFetchHeaders(request, parsed, attempt)
+		if attempt > 0 {
+			tool.ReportProgress(ctx, tool.ProgressUpdate{
+				Stage:   "web.fetch",
+				Message: "检测到反爬/限制访问，正在强化浏览器请求头重试",
+				Detail:  parsed.String(),
+			})
+		}
+		resp, doErr := client.Do(request)
+		if doErr != nil {
+			if ctx.Err() != nil {
+				return failure(errors.New("网页读取已取消或超时")), nil
+			}
+			if !viaProxy {
+				return failure(fmt.Errorf("网页读取失败: %w（若该站点无法直连，可配置 HTTP_PROXY/HTTPS_PROXY 环境变量后重试，或换用其他来源）", doErr)), nil
+			}
+			return failure(fmt.Errorf("通过代理读取网页失败: %w", doErr)), nil
+		}
+		response = resp
+		if !shouldRetryWithEnhancedHeaders(resp.StatusCode) || attempt == 1 {
+			break
+		}
+		_ = resp.Body.Close()
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		if response.StatusCode == http.StatusForbidden {
+			return failure(fmt.Errorf("网页返回 HTTP %d（目标站点可能启用了反爬或访问限制），强化请求头重试后仍未读取正文；建议换用其他来源或检查代理设置", response.StatusCode)), nil
+		}
 		return failure(fmt.Errorf("网页返回 HTTP %d，未读取正文", response.StatusCode)), nil
 	}
 	contentType := response.Header.Get("Content-Type")
@@ -243,19 +344,71 @@ func (f *Fetcher) Execute(ctx context.Context, raw json.RawMessage) (*types.Tool
 	}, nil
 }
 
-func validateFetchURL(ctx context.Context, parsed *url.URL) error {
+func shouldRetryWithEnhancedHeaders(statusCode int) bool {
+	switch statusCode {
+	case http.StatusForbidden, http.StatusNotAcceptable, http.StatusTeapot, http.StatusTooManyRequests:
+		return true
+	default:
+		return false
+	}
+}
+
+func applyFetchHeaders(req *http.Request, target *url.URL, attempt int) {
+	if attempt == 0 {
+		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+		req.Header.Set("sec-ch-ua", `"Google Chrome";v="131", "Chromium";v="131", "Not_A Brand";v="24"`)
+		req.Header.Set("Sec-Fetch-Site", "none")
+	} else {
+		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0")
+		req.Header.Set("sec-ch-ua", `"Microsoft Edge";v="131", "Chromium";v="131", "Not_A Brand";v="24"`)
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		if target != nil && target.Scheme != "" && target.Host != "" {
+			req.Header.Set("Referer", target.Scheme+"://"+target.Host+"/")
+		}
+	}
+	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8")
+	req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8,en-GB;q=0.7,en-US;q=0.6")
+	req.Header.Set("Cache-Control", "no-cache")
+	req.Header.Set("Pragma", "no-cache")
+	req.Header.Set("Upgrade-Insecure-Requests", "1")
+	req.Header.Set("Sec-Fetch-Dest", "document")
+	req.Header.Set("Sec-Fetch-Mode", "navigate")
+	req.Header.Set("Sec-Fetch-User", "?1")
+	req.Header.Set("sec-ch-ua-mobile", "?0")
+	req.Header.Set("sec-ch-ua-platform", `"Windows"`)
+}
+
+func validateFetchURL(ctx context.Context, parsed *url.URL, viaProxy bool) error {
 	if parsed == nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" {
 		return errors.New("只允许读取 http(s) 公网地址")
+	}
+	if viaProxy {
+		return validateFetchHostStatic(parsed.Hostname())
 	}
 	_, err := resolvePublicAddresses(ctx, parsed.Hostname())
 	return err
 }
 
-func resolvePublicAddresses(ctx context.Context, rawHost string) ([]net.IPAddr, error) {
+func validateFetchHostStatic(rawHost string) error {
 	host := strings.ToLower(strings.TrimSuffix(rawHost, "."))
 	if host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") {
-		return nil, fmt.Errorf("拒绝读取本机或内网地址 %q", rawHost)
+		return fmt.Errorf("拒绝读取本机或内网地址 %q", rawHost)
 	}
+	if ip := net.ParseIP(host); ip != nil && isDisallowedIP(ip) {
+		return fmt.Errorf("拒绝读取本机或内网地址 %q", rawHost)
+	}
+	return nil
+}
+
+func isDisallowedIP(ip net.IP) bool {
+	return ip == nil || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast() || sharedAddress(ip)
+}
+
+func resolvePublicAddresses(ctx context.Context, rawHost string) ([]net.IPAddr, error) {
+	if err := validateFetchHostStatic(rawHost); err != nil {
+		return nil, err
+	}
+	host := strings.ToLower(strings.TrimSuffix(rawHost, "."))
 	lookupCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	addresses, err := net.DefaultResolver.LookupIPAddr(lookupCtx, host)
@@ -264,8 +417,7 @@ func resolvePublicAddresses(ctx context.Context, rawHost string) ([]net.IPAddr, 
 	}
 	public := make([]net.IPAddr, 0, len(addresses))
 	for _, address := range addresses {
-		ip := address.IP
-		if ip == nil || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast() || sharedAddress(ip) {
+		if isDisallowedIP(address.IP) {
 			return nil, fmt.Errorf("拒绝读取本机或内网地址 %q", rawHost)
 		}
 		public = append(public, address)

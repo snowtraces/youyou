@@ -17,6 +17,7 @@ const realApi: YouyouApi = {
   DeleteMemory: (id) => Service.DeleteMemory(id),
   DeleteModel: (id) => Service.DeleteModel(id),
   DeleteSchedule: (id) => Service.DeleteSchedule(id),
+  DetectLocalProxies: () => Service.DetectLocalProxies(),
   GetConversation: (id) => Service.GetConversation(id),
   GetMemoryForest: () => Service.GetMemoryForest(),
   GetSettings: () => Service.GetSettings(),

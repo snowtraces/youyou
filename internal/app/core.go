@@ -73,6 +73,8 @@ type Core struct {
 	Notifications *notification.Service
 	MCP           *mcpclient.Manager
 
+	webSearch      *websearch.Adapter
+	webFetcher     *websearch.Fetcher
 	mu             sync.Mutex
 	started        bool
 	closed         bool
@@ -170,7 +172,11 @@ func New(cfg Config) (*Core, error) {
 			return cleanup(err)
 		}
 	}
-	if err := register(websearch.New(), websearch.NewFetcher()); err != nil {
+	webSearch := websearch.New()
+	webFetcher := websearch.NewFetcher()
+	webSearch.SetProxy(appSettings.HTTPProxy, appSettings.NoProxy)
+	webFetcher.SetProxy(appSettings.HTTPProxy, appSettings.NoProxy)
+	if err := register(webSearch, webFetcher); err != nil {
 		return cleanup(err)
 	}
 	externalCfg := external.Config{}
@@ -274,6 +280,7 @@ func New(cfg Config) (*Core, error) {
 		Settings: settingsSvc, Memory: memorySvc, MemoryAuto: memoryAuto, Models: modelsSvc, Credentials: cfg.Credentials,
 		Voice: voiceMgr, Planner: plannerSvc, Engine: engine, Chat: chatSvc,
 		Notifications: notificationSvc, MCP: mcpManager, startedAt: types.NowMS(),
+		webSearch: webSearch, webFetcher: webFetcher,
 	}
 	core.Scheduler = scheduler.NewService(store, engine, bus, logger)
 	for _, adapter := range toolschedule.NewAll(func() *scheduler.Service { return core.Scheduler }) {
@@ -373,6 +380,12 @@ func (c *Core) UpdateSettings(input types.AppSettings) (types.AppSettings, error
 	if err != nil {
 		_ = c.Voice.UpdateConfig(oldVoice)
 		return types.AppSettings{}, err
+	}
+	if c.webSearch != nil {
+		c.webSearch.SetProxy(updated.HTTPProxy, updated.NoProxy)
+	}
+	if c.webFetcher != nil {
+		c.webFetcher.SetProxy(updated.HTTPProxy, updated.NoProxy)
 	}
 	if c.MemoryAuto != nil {
 		c.MemoryAuto.Wake()

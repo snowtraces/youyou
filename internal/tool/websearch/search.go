@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/net/html"
@@ -42,6 +43,7 @@ const (
 )
 
 type Adapter struct {
+	mu                  sync.RWMutex
 	client              *http.Client
 	bingEndpoint        string
 	ddgEndpoint         string
@@ -68,6 +70,30 @@ func New() *Adapter {
 		keenableMCPEndpoint: defaultKeenableMCPEndpoint,
 		firecrawlEndpoint:   defaultFirecrawlEndpoint,
 	}
+}
+
+// SetProxy updates the HTTP transport proxy used by web.search. Empty rawProxy
+// falls back to environment proxy variables.
+func (a *Adapter) SetProxy(rawProxy, noProxy string) {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = NewProxyFunc(rawProxy, noProxy)
+	client := &http.Client{
+		Timeout:   15 * time.Second,
+		Transport: transport,
+	}
+	a.mu.Lock()
+	a.client = client
+	a.mu.Unlock()
+}
+
+func (a *Adapter) httpClient() *http.Client {
+	a.mu.RLock()
+	client := a.client
+	a.mu.RUnlock()
+	if client == nil {
+		return &http.Client{Timeout: 15 * time.Second}
+	}
+	return client
 }
 
 func (a *Adapter) Name() string { return "web.search" }
@@ -382,7 +408,7 @@ func (a *Adapter) get(ctx context.Context, target, accept string) ([]byte, error
 	}
 	request.Header.Set("User-Agent", "YOUYOU/1.0 (web search)")
 	request.Header.Set("Accept", accept)
-	response, err := a.client.Do(request)
+	response, err := a.httpClient().Do(request)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, fmt.Errorf("搜索请求已取消: %w", ctx.Err())

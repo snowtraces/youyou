@@ -33,6 +33,8 @@ type Decision struct {
 	ResolvedPath string
 }
 
+var ErrPathNotFound = errors.New("path not found")
+
 type Policy struct {
 	AllowedDirectories []string `json:"allowed_directories"`
 	Workspace          string   `json:"workspace"`
@@ -176,7 +178,11 @@ func evaluate(policy Policy, input EvaluationInput) Decision {
 			input.Tool == "filesystem.search" || input.Tool == "filesystem.delete"
 		resolved, err := resolveWithin(policy, rawPath, mustExist)
 		if err != nil {
-			return Decision{Action: ActionDeny, Risk: risk, Rule: "path.scope", Reason: err.Error()}
+			rule := "path.scope"
+			if errors.Is(err, ErrPathNotFound) {
+				rule = "path.not_found"
+			}
+			return Decision{Action: ActionDeny, Risk: risk, Rule: rule, Reason: err.Error()}
 		}
 		decision.ResolvedPath = resolved
 	case "shell.run", "powershell.run":
@@ -184,7 +190,11 @@ func evaluate(policy Policy, input EvaluationInput) Decision {
 		workDir, _ := args["working_dir"].(string)
 		resolved, err := resolveWithin(policy, workDir, true)
 		if err != nil {
-			return Decision{Action: ActionDeny, Risk: risk, Rule: "path.scope", Reason: err.Error()}
+			rule := "path.scope"
+			if errors.Is(err, ErrPathNotFound) {
+				rule = "path.not_found"
+			}
+			return Decision{Action: ActionDeny, Risk: risk, Rule: rule, Reason: err.Error()}
 		}
 		decision.ResolvedPath = resolved
 		cmdRisk, action, rule, reason := classifyCommand(command)
@@ -288,12 +298,7 @@ func resolveWithin(policy Policy, rawPath string, mustExist bool) (string, error
 		return "", fmt.Errorf("无法解析路径: %w", err)
 	}
 	abs = filepath.Clean(abs)
-	if mustExist {
-		if _, err := os.Stat(abs); err != nil {
-			return "", fmt.Errorf("路径不存在或不可访问: %s", abs)
-		}
-	}
-	resolved, err := canonicalPath(abs, mustExist)
+	resolved, err := canonicalPath(abs, false)
 	if err != nil {
 		return "", fmt.Errorf("无法解析路径: %w", err)
 	}
@@ -309,6 +314,14 @@ func resolveWithin(policy Policy, rawPath string, mustExist bool) (string, error
 	}
 	if !allowed {
 		return "", fmt.Errorf("路径超出已授权的目录范围: %s", resolved)
+	}
+	if mustExist {
+		if _, err := os.Stat(resolved); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return "", fmt.Errorf("%w: 路径不存在或不可访问: %s", ErrPathNotFound, resolved)
+			}
+			return "", fmt.Errorf("路径不存在或不可访问: %s", resolved)
+		}
 	}
 	return resolved, nil
 }

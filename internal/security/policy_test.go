@@ -226,3 +226,15 @@ func TestAutoApprovedShellStillBlocksCredentialsAndElevatesSystemChanges(t *test
 		t.Fatalf("ordinary L2 command should be allowed when AutoApproveL2=true: %+v", ordinary)
 	}
 }
+
+func TestMissingFileInsideWorkspaceUsesPathNotFoundRule(t *testing.T) {
+	s, root := testService(t)
+	missingInside := evaluateJSON(t, s, "filesystem.read", types.RiskL0, map[string]any{"path": "does-not-exist.html"})
+	if missingInside.Action != ActionDeny || missingInside.Rule != "path.not_found" {
+		t.Fatalf("missing file inside workspace should use path.not_found, got %+v", missingInside)
+	}
+	missingOutside := evaluateJSON(t, s, "filesystem.read", types.RiskL0, map[string]any{"path": filepath.Join(filepath.Dir(root), "outside-missing.html")})
+	if missingOutside.Action != ActionDeny || missingOutside.Rule != "path.scope" {
+		t.Fatalf("missing file outside workspace must still use path.scope, got %+v", missingOutside)
+	}
+}

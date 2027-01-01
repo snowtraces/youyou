@@ -19,6 +19,18 @@ export interface AppSettings {
      * explicit opt-out.
      */
     "memory_auto_consolidate"?: boolean | null;
+
+    /**
+     * HTTPProxy optionally overrides HTTP_PROXY/HTTPS_PROXY for web tools
+     * (e.g. "http://127.0.0.1:7890" or "socks5://127.0.0.1:7890"). When empty,
+     * web tools fall back to environment proxy variables.
+     */
+    "http_proxy"?: string;
+
+    /**
+     * NoProxy is an optional comma-separated list of hosts bypassing HTTPProxy.
+     */
+    "no_proxy"?: string;
 }
 
 export interface Approval {
@@ -99,6 +111,25 @@ export interface DashboardSnapshot {
 export interface Deliverable {
     "path": string;
     "requirements"?: string[] | null;
+}
+
+/**
+ * DetectedProxy describes a candidate local or system HTTP/SOCKS proxy found
+ * by probing environment variables, OS settings, and common local ports.
+ */
+export interface DetectedProxy {
+    "url": string;
+    "label": string;
+
+    /**
+     * "system" | "env" | "port"
+     */
+    "source": string;
+
+    /**
+     * "http" | "https" | "socks5" | "socks5h"
+     */
+    "scheme": string;
 }
 
 export interface Device {

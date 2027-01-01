@@ -706,6 +706,13 @@ func (e *Engine) denyStep(task *types.Task, step *types.TaskStep, raw json.RawMe
 	e.emitWithSession(task.ID, task.ConversationID, "task.step.failed", map[string]any{
 		"step_id": step.ID, "tool": step.ToolName, "error": decision.Reason,
 	})
+	if decision.Rule == "path.not_found" {
+		// Missing files inside the authorized workspace are recoverable
+		// planning errors, not security violations. Hand them back to AI repair
+		// so the planner can inspect prior tool output (e.g. filesystem.list)
+		// and retry with the actual path instead of aborting the task.
+		return outcomeNeedsRepair
+	}
 	e.failTask(task.ID, decision.Reason, types.TaskRunning)
 	return outcomeFailed
 }

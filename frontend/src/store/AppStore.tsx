@@ -43,7 +43,7 @@ export interface RouteState {
 }
 
 const VALID_PAGES: PageKey[] = ["dashboard", "chat", "tasks", "schedules", "memories", "tools", "settings"];
-const VALID_SETTINGS_TABS: SettingsTab[] = ["models", "security", "voice", "appearance", "about"];
+const VALID_SETTINGS_TABS: SettingsTab[] = ["models", "security", "network", "voice", "appearance", "about"];
 const THEME_KEY = "youyou-theme";
 
 function readHashRoute(): RouteState {

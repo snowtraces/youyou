@@ -92,15 +92,19 @@ func (p *fakePlanner) Reconcile(_ context.Context, req FailureReconcileRequest) 
 }
 
 type funcTool struct {
-	name       string
-	risk       types.RiskLevel
-	idempotent bool
-	run        func(ctx context.Context, in map[string]any) (*types.ToolResult, error)
+	name        string
+	risk        types.RiskLevel
+	idempotent  bool
+	inputSchema map[string]any
+	run         func(ctx context.Context, in map[string]any) (*types.ToolResult, error)
 }
 
 func (f *funcTool) Name() string        { return f.name }
 func (f *funcTool) Description() string { return "test tool " + f.name }
 func (f *funcTool) InputSchema() map[string]any {
+	if f.inputSchema != nil {
+		return f.inputSchema
+	}
 	return map[string]any{
 		"type": "object",
 		"properties": map[string]any{
@@ -393,6 +397,49 @@ func TestFailedStepCanBeAIRepairedWithoutRepeatingCompletedSteps(t *testing.T) {
 	}
 	if len(h.planner.reconcileRequests) != 1 || len(h.planner.reconcileRequests[0].CompletedSteps) != 2 || len(h.planner.reconcileRequests[0].RemainingSteps) != 1 {
 		t.Fatalf("reconcile context = %+v", h.planner.reconcileRequests)
+	}
+}
+
+func TestMissingWorkspaceFileTriggersAIRepairInsteadOfDirectFail(t *testing.T) {
+	var readCalls atomic.Int32
+	readTool := &funcTool{
+		name:       "filesystem.read",
+		risk:       types.RiskL0,
+		idempotent: true,
+		inputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"path": map[string]any{"type": "string"},
+			},
+			"required":             []any{"path"},
+			"additionalProperties": false,
+		},
+		run: func(_ context.Context, in map[string]any) (*types.ToolResult, error) {
+		readCalls.Add(1)
+		if in["path"] == "actual.html" {
+			return &types.ToolResult{Success: true, Output: "<html>ok</html>"}, nil
+		}
+		return &types.ToolResult{Success: false, Error: "unexpected path"}, nil
+	}}
+	h := newHarness(t, false, readTool)
+	h.queuePlan(types.PlanStep{ID: "read-wrong", Title: "读错路径", Type: "tool", Tool: "filesystem.read", Input: map[string]any{"path": "index.html"}})
+	h.planner.repairOutcomes = []*PlanOutcome{{
+		Plan: &types.Plan{Goal: "读取实际文件", Steps: []types.PlanStep{
+			{ID: "read-right", Title: "读取真实文件", Type: "tool", Tool: "filesystem.read", Input: map[string]any{"path": "actual.html"}},
+		}},
+	}}
+	h.planner.reconcileOutcomes = []*FailureReconcileOutcome{{KeepRemaining: true, Reason: "no remaining steps"}}
+	task := h.create()
+	if err := os.WriteFile(filepath.Join(task.Workspace, "actual.html"), []byte("<html>ok</html>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.start()
+	final := h.waitTerminal(task.ID)
+	if final.Status != types.TaskCompleted {
+		t.Fatalf("expected missing workspace file to be repaired and complete, got status=%s error=%q", final.Status, final.ErrorMessage)
+	}
+	if h.planner.repairCalls != 1 || readCalls.Load() != 1 {
+		t.Fatalf("expected 1 repair call and 1 successful read, got repair=%d read=%d", h.planner.repairCalls, readCalls.Load())
 	}
 }
 

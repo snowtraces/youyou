@@ -144,3 +144,27 @@ func TestLegacyWorkspaceIsRemovedFromAllowedDirectoriesOnce(t *testing.T) {
 		t.Fatalf("reloaded = %+v err=%v", reloaded, err)
 	}
 }
+
+func TestProxySettingsValidation(t *testing.T) {
+	svc, _, _ := setup(t)
+	cfg := svc.Defaults()
+	cfg.HTTPProxy = " http://127.0.0.1:7890 "
+	cfg.NoProxy = " localhost, .example.com "
+	updated, err := svc.Update(cfg)
+	if err != nil {
+		t.Fatalf("expected valid proxy settings, got %v", err)
+	}
+	if updated.HTTPProxy != "http://127.0.0.1:7890" || updated.NoProxy != "localhost, .example.com" {
+		t.Fatalf("unexpected normalized proxy settings: %+v", updated)
+	}
+	cfg.HTTPProxy = "socks5://127.0.0.1:1080"
+	if _, err := svc.Update(cfg); err != nil {
+		t.Fatalf("expected socks5 proxy to be accepted, got %v", err)
+	}
+	for _, badProxy := range []string{"ftp://127.0.0.1:21", "not-a-url", "http://"} {
+		cfg.HTTPProxy = badProxy
+		if _, err := svc.Update(cfg); err == nil {
+			t.Errorf("expected invalid proxy %q to be rejected", badProxy)
+		}
+	}
+}

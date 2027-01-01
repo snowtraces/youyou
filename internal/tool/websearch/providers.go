@@ -23,7 +23,7 @@ func (a *Adapter) post(ctx context.Context, target string, payload any, accept s
 	request.Header.Set("User-Agent", "YOUYOU/1.0 (web search)")
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Accept", accept)
-	response, err := a.client.Do(request)
+	response, err := a.httpClient().Do(request)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, fmt.Errorf("搜索请求已取消: %w", ctx.Err())

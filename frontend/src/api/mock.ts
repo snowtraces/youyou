@@ -1568,6 +1568,14 @@ export class MockBackend implements YouyouClient, YouyouApi {
     return clone(this.s.settings);
   }
 
+  async DetectLocalProxies(): Promise<Array<{ url: string; label: string; source: string; scheme: string }>> {
+    await delay(120);
+    return [
+      { url: "http://127.0.0.1:7897", label: "Clash Verge Rev (HTTP)", source: "port", scheme: "http" },
+      { url: "http://127.0.0.1:10809", label: "v2rayN (HTTP)", source: "port", scheme: "http" },
+    ];
+  }
+
   private validateSettings(input: AppSettings): AppSettings {
     const next = clone(input);
     const originalWorkspaceRoot = this.s.settings.workspace_root;
@@ -1585,6 +1593,22 @@ export class MockBackend implements YouyouClient, YouyouApi {
     next.allowed_directories = directories;
     if (next.max_concurrent_tasks < 1 || next.max_concurrent_tasks > 8) throw new Error("并发任务数必须在 1 到 8 之间");
     if (next.max_task_steps < 1 || next.max_task_steps > 50) throw new Error("最大步骤数必须在 1 到 50 之间");
+    const proxy = (next.http_proxy ?? "").trim();
+    if (proxy) {
+      let parsed: URL;
+      try {
+        parsed = new URL(proxy);
+      } catch {
+        throw new Error(`代理地址无效: “${proxy}”`);
+      }
+      if (!["http:", "https:", "socks5:", "socks5h:"].includes(parsed.protocol) || !parsed.hostname) {
+        throw new Error("代理协议仅支持 http、https、socks5、socks5h");
+      }
+      next.http_proxy = parsed.toString();
+    } else {
+      next.http_proxy = "";
+    }
+    next.no_proxy = (next.no_proxy ?? "").trim();
     if (!["dark", "light"].includes(next.theme)) throw new Error("主题必须为 dark 或 light");
     if (!["sensevoice", "command", "disabled"].includes(next.asr_provider)) {
       throw new Error(`不支持的 ASR provider “${next.asr_provider}”`);

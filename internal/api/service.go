@@ -18,6 +18,7 @@ import (
 	"github.com/snowtraces/youyou/internal/app"
 	"github.com/snowtraces/youyou/internal/model"
 	"github.com/snowtraces/youyou/internal/security"
+	"github.com/snowtraces/youyou/internal/settings"
 	"github.com/snowtraces/youyou/internal/task"
 	"github.com/snowtraces/youyou/internal/voice"
 	"github.com/snowtraces/youyou/pkg/types"
@@ -615,6 +616,13 @@ func (s *Service) SaveSettings(input types.AppSettings) (types.AppSettings, erro
 		return types.AppSettings{}, err
 	}
 	return s.core.UpdateSettings(input)
+}
+
+func (s *Service) DetectLocalProxies() ([]types.DetectedProxy, error) {
+	if err := s.requireCore(); err != nil {
+		return nil, err
+	}
+	return settings.DetectLocalProxies(), nil
 }
 
 func (s *Service) ListNotifications(limit int) ([]types.Notification, error) {

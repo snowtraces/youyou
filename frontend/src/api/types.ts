@@ -24,7 +24,7 @@ export type PageKey =
   | "tools"
   | "settings";
 
-export type SettingsTab = "models" | "security" | "voice" | "appearance" | "about";
+export type SettingsTab = "models" | "security" | "network" | "voice" | "appearance" | "about";
 
 export const TASK_STATUS_LABELS: Record<string, string> = {
   PENDING: "待开始",

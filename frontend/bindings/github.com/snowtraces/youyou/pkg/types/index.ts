@@ -18,6 +18,7 @@ export type {
     Conversation,
     DashboardSnapshot,
     Deliverable,
+    DetectedProxy,
     Device,
     HealthStatus,
     Memory,

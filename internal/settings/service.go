@@ -5,6 +5,7 @@ package settings
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -185,6 +186,23 @@ func validateASR(settings types.AppSettings) error {
 	return nil
 }
 
+func validateProxy(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", nil
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || parsed.Hostname() == "" {
+		return "", fmt.Errorf("代理地址无效: %q", raw)
+	}
+	switch strings.ToLower(parsed.Scheme) {
+	case "http", "https", "socks5", "socks5h":
+		return parsed.String(), nil
+	default:
+		return "", fmt.Errorf("不支持的代理协议 %q（仅支持 http、https、socks5、socks5h）", parsed.Scheme)
+	}
+}
+
 func (s *Service) Update(input types.AppSettings) (types.AppSettings, error) {
 	input.AllowedDirectories = append([]string(nil), input.AllowedDirectories...)
 	if input.MemoryAutoConsolidate == nil {
@@ -194,6 +212,12 @@ func (s *Service) Update(input types.AppSettings) (types.AppSettings, error) {
 		}
 		input.MemoryAutoConsolidate = existing.MemoryAutoConsolidate
 	}
+	proxyURL, err := validateProxy(input.HTTPProxy)
+	if err != nil {
+		return types.AppSettings{}, err
+	}
+	input.HTTPProxy = proxyURL
+	input.NoProxy = strings.TrimSpace(input.NoProxy)
 	directories, err := normalizeDirectories(input.AllowedDirectories)
 	if err != nil {
 		return types.AppSettings{}, err

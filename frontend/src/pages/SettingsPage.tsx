@@ -20,11 +20,13 @@ import {
 } from "lucide-react";
 import type {
   AppSettings,
+  DetectedProxy,
   ModelConfig,
   ModelConfigInput,
   SettingsTab,
   VoiceStatus,
 } from "../api/types";
+import { api } from "../api/client";
 import {
   Badge,
   Button,
@@ -51,6 +53,7 @@ const SETTINGS_SECTIONS: Array<{
 }> = [
   { id: "models", label: "模型配置" },
   { id: "security", label: "安全与权限" },
+  { id: "network", label: "网络代理" },
   { id: "voice", label: "语音输入" },
   { id: "appearance", label: "外观" },
   { id: "about", label: "关于" },
@@ -86,6 +89,7 @@ export function SettingsPage() {
       <section className="settings-content" aria-label="设置内容">
         {activeTab === "models" && <ModelsPanel />}
         {activeTab === "security" && <SecurityPanel />}
+        {activeTab === "network" && <NetworkProxyPanel />}
         {activeTab === "voice" && <VoicePanel />}
         {activeTab === "appearance" && <AppearancePanel />}
         {activeTab === "about" && <AboutPanel />}
@@ -850,6 +854,165 @@ function SecurityPanel() {
           <li>保存安全设置后生效。</li>
         </ul>
       </ConfirmDialog>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Network Proxy
+// ---------------------------------------------------------------------------
+
+function NetworkProxyPanel() {
+  const { settings, saveSettings } = useAppStore();
+  const [httpProxy, setHttpProxy] = useState(settings?.http_proxy ?? "");
+  const [noProxy, setNoProxy] = useState(settings?.no_proxy ?? "");
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [detecting, setDetecting] = useState(false);
+  const [detected, setDetected] = useState<DetectedProxy[] | null>(null);
+  const [detectError, setDetectError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!settings) return;
+    setHttpProxy(settings.http_proxy ?? "");
+    setNoProxy(settings.no_proxy ?? "");
+  }, [settings]);
+
+  if (!settings) {
+    return <InlineNotice tone="info">正在加载设置…</InlineNotice>;
+  }
+
+  const persistProxy = async (nextProxy: string, nextNoProxy: string, message?: string) => {
+    if (saving) return;
+    setSaving(true);
+    setSaveError(null);
+    setNotice(null);
+    try {
+      const payload: AppSettings = {
+        ...cloneSettings(settings),
+        http_proxy: nextProxy.trim(),
+        no_proxy: nextNoProxy.trim(),
+      };
+      const saved = await saveSettings(payload);
+      setHttpProxy(saved.http_proxy ?? "");
+      setNoProxy(saved.no_proxy ?? "");
+      setNotice(message ?? (saved.http_proxy ? `已保存并启用代理：${saved.http_proxy}` : "已清空代理，改为跟随系统环境变量。"));
+    } catch (caught) {
+      setSaveError(errorMessage(caught));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const detectProxies = async () => {
+    if (detecting) return;
+    setDetecting(true);
+    setDetectError(null);
+    setNotice(null);
+    try {
+      const list = (await api.DetectLocalProxies()) ?? [];
+      setDetected(list);
+      if (list.length === 0) {
+        setNotice("未探测到正在监听的常见本地代理（已检查系统代理、环境变量及 Clash/v2rayN 等默认端口）。");
+      }
+    } catch (caught) {
+      setDetectError(errorMessage(caught));
+    } finally {
+      setDetecting(false);
+    }
+  };
+
+  return (
+    <div className="settings-panel">
+      <div className="settings-card">
+        <div className="card-heading">
+          <h3>网络代理</h3>
+          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+            <Button
+              size="sm"
+              icon={<RefreshCw size={14} />}
+              loading={detecting}
+              onClick={() => void detectProxies()}
+            >
+              探测本地代理
+            </Button>
+            <Badge tone="neutral" icon={Wifi}>网页工具</Badge>
+          </div>
+        </div>
+        <p className="card-copy">
+          用于 <code>web.search</code> 与 <code>web.fetch</code> 访问外网或受限站点。留空时默认跟随系统环境变量
+          <code>HTTP_PROXY</code> / <code>HTTPS_PROXY</code>。保存后立即生效，无需重启。
+        </p>
+        {detectError && <InlineNotice tone="danger" title="探测失败">{detectError}</InlineNotice>}
+        {notice && <InlineNotice tone="info" title={notice} />}
+        {detected && detected.length > 0 && (
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 12 }}>
+            {detected.map((item) => {
+              const active = httpProxy.trim() === item.url;
+              return (
+                <Button
+                  key={item.url}
+                  size="sm"
+                  variant={active ? "primary" : "secondary"}
+                  loading={saving && active}
+                  onClick={() => {
+                    setHttpProxy(item.url);
+                    void persistProxy(item.url, noProxy, `已一键配置并启用：${item.label}（${item.url}）`);
+                  }}
+                >
+                  {active ? "已启用 · " : "一键启用 · "}
+                  {item.label}（{item.url}）
+                </Button>
+              );
+            })}
+          </div>
+        )}
+        <div className="form-grid form-grid--compact">
+          <div className="field">
+            <label htmlFor="http-proxy-url">代理地址（可选）</label>
+            <input
+              id="http-proxy-url"
+              value={httpProxy}
+              onChange={(event) => {
+                setHttpProxy(event.target.value);
+                setSaveError(null);
+              }}
+              placeholder="http://127.0.0.1:7890 或 socks5://127.0.0.1:1080"
+              spellCheck={false}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="no-proxy-list">绕过代理列表（可选，逗号分隔）</label>
+            <input
+              id="no-proxy-list"
+              value={noProxy}
+              onChange={(event) => {
+                setNoProxy(event.target.value);
+                setSaveError(null);
+              }}
+              placeholder="localhost,127.0.0.1,.cn"
+              spellCheck={false}
+            />
+          </div>
+        </div>
+      </div>
+
+      {saveError && <InlineNotice tone="danger" title="设置未保存">{saveError}</InlineNotice>}
+
+      <div className="settings-savebar">
+        <div><strong>网络代理</strong></div>
+        <div style={{ display: "flex", gap: 8 }}>
+          {httpProxy.trim() && (
+            <Button variant="secondary" onClick={() => void persistProxy("", noProxy)} disabled={saving}>
+              清空代理
+            </Button>
+          )}
+          <Button variant="primary" onClick={() => void persistProxy(httpProxy, noProxy)} loading={saving}>
+            保存代理设置
+          </Button>
+        </div>
+      </div>
     </div>
   );
 }

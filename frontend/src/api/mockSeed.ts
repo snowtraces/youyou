@@ -1102,6 +1102,8 @@ export function createSeedState(now = Date.now()): MockState {
     workspace_root: "C:\\Users\\demo\\.youyou\\workspace",
     theme: "light",
     memory_auto_consolidate: true,
+    http_proxy: "",
+    no_proxy: "",
   };
 
   const health: HealthStatus = {
