@@ -21,11 +21,17 @@ export type PageKey =
   | "chat"
   | "tasks"
   | "schedules"
-  | "memories"
-  | "tools"
   | "settings";
 
-export type SettingsTab = "models" | "security" | "network" | "voice" | "appearance" | "about";
+export type SettingsTab =
+  | "models"
+  | "security"
+  | "network"
+  | "voice"
+  | "memories"
+  | "tools"
+  | "appearance"
+  | "about";
 
 export const TASK_STATUS_LABELS: Record<string, string> = {
   PENDING: "待开始",

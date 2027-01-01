@@ -285,10 +285,6 @@ export function pageMeta(page: PageKey): { title: string } {
       return { title: "任务" };
     case "schedules":
       return { title: "定时任务" };
-    case "memories":
-      return { title: "记忆" };
-    case "tools":
-      return { title: "工具" };
     case "settings":
       return { title: "设置" };
     default:

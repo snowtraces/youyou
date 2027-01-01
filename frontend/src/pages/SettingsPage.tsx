@@ -46,6 +46,8 @@ import {
   formatFullTime,
 } from "../lib/format";
 import { useAppStore } from "../store/AppStore";
+import { MemoriesPage } from "./MemoriesPage";
+import { ToolsPage } from "./ToolsPage";
 
 const SETTINGS_SECTIONS: Array<{
   id: SettingsTab;
@@ -55,6 +57,8 @@ const SETTINGS_SECTIONS: Array<{
   { id: "security", label: "安全与权限" },
   { id: "network", label: "网络代理" },
   { id: "voice", label: "语音输入" },
+  { id: "memories", label: "记忆" },
+  { id: "tools", label: "工具" },
   { id: "appearance", label: "外观" },
   { id: "about", label: "关于" },
 ];
@@ -91,6 +95,8 @@ export function SettingsPage() {
         {activeTab === "security" && <SecurityPanel />}
         {activeTab === "network" && <NetworkProxyPanel />}
         {activeTab === "voice" && <VoicePanel />}
+        {activeTab === "memories" && <MemoriesPage />}
+        {activeTab === "tools" && <ToolsPage />}
         {activeTab === "appearance" && <AppearancePanel />}
         {activeTab === "about" && <AboutPanel />}
       </section>

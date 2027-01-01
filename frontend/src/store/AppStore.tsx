@@ -42,16 +42,21 @@ export interface RouteState {
   settingsTab?: SettingsTab;
 }
 
-const VALID_PAGES: PageKey[] = ["dashboard", "chat", "tasks", "schedules", "memories", "tools", "settings"];
-const VALID_SETTINGS_TABS: SettingsTab[] = ["models", "security", "network", "voice", "appearance", "about"];
+const VALID_PAGES: PageKey[] = ["dashboard", "chat", "tasks", "schedules", "settings"];
+const VALID_SETTINGS_TABS: SettingsTab[] = ["models", "security", "network", "voice", "memories", "tools", "appearance", "about"];
 const THEME_KEY = "youyou-theme";
 
 function readHashRoute(): RouteState {
   const raw = window.location.hash.replace(/^#\/?/, "");
   const [rawPage, rawQuery = ""] = raw.split("?");
-  const page = (VALID_PAGES as string[]).includes(rawPage) ? (rawPage as PageKey) : "dashboard";
   const params = new URLSearchParams(rawQuery);
-  const settingsTabRaw = params.get("tab");
+  const isLegacySettingsPage = rawPage === "memories" || rawPage === "tools";
+  const page = isLegacySettingsPage
+    ? "settings"
+    : (VALID_PAGES as string[]).includes(rawPage)
+      ? (rawPage as PageKey)
+      : "dashboard";
+  const settingsTabRaw = isLegacySettingsPage ? rawPage : params.get("tab");
   return {
     page,
     conversationId: params.get("conversation") || undefined,

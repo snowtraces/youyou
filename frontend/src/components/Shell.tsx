@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Bell,
-  Brain,
   CalendarClock,
   CheckCheck,
   ChevronDown,
@@ -17,7 +16,6 @@ import {
   Search,
   Settings,
   ShieldAlert,
-  Wrench,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -39,8 +37,6 @@ const NAV_ITEMS: Array<{ page: PageKey; label: string; icon: LucideIcon }> = [
   { page: "chat", label: "对话", icon: MessageSquare },
   { page: "tasks", label: "任务", icon: ListChecks },
   { page: "schedules", label: "定时任务", icon: CalendarClock },
-  { page: "memories", label: "记忆", icon: Brain },
-  { page: "tools", label: "工具", icon: Wrench },
   { page: "settings", label: "设置", icon: Settings },
 ];
 

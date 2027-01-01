@@ -12,8 +12,6 @@ import { DashboardPage } from "./pages/DashboardPage";
 import { ChatPage } from "./pages/ChatPage";
 import { TasksPage } from "./pages/TasksPage";
 import { SchedulesPage } from "./pages/SchedulesPage";
-import { MemoriesPage } from "./pages/MemoriesPage";
-import { ToolsPage } from "./pages/ToolsPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { cx } from "./lib/format";
 
@@ -25,8 +23,6 @@ function PageSwitch() {
       {route.page === "chat" && <ChatPage />}
       {route.page === "tasks" && <TasksPage />}
       {route.page === "schedules" && <SchedulesPage />}
-      {route.page === "memories" && <MemoriesPage />}
-      {route.page === "tools" && <ToolsPage />}
       {route.page === "settings" && <SettingsPage />}
     </>
   );
