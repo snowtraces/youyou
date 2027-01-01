@@ -538,7 +538,7 @@ func (p *Planner) planWithModel(ctx context.Context, req task.PlanRequest, cfg *
 		maxSteps = task.DefaultConfig().MaxTaskSteps
 	}
 	historyText := formatConversationHistory(req.Messages, req.Task.ID, 20, 8000)
-	system := p.timeContext() + "\n" + fmt.Sprintf(planPrompt, maxSteps) + "\n\n可用工具定义（JSON）：\n" + string(toolDocs)
+	system := p.timeContext() + "\n" + identityPrompt + "\n" + fmt.Sprintf(planPrompt, maxSteps) + "\n\n可用工具定义（JSON）：\n" + string(toolDocs)
 	user := "当前时间：" + p.currentTime().Format(time.RFC3339) + "\n当前任务标题：" + req.Task.Title +
 		"\n当前工作区：" + req.Task.Workspace + "\n用户任务：" + req.Task.Description
 	if historyText != "" {
@@ -1109,7 +1109,7 @@ func (p *Planner) Finalize(ctx context.Context, req task.FinalizeRequest) (strin
 	rawOutputs, _ := json.Marshal(outputs)
 	stateJSON, _ := json.Marshal(compactDeliverableStateForFinalize(req.DeliverableState))
 	hasDeliverable := deliverablePath != ""
-	system := p.timeContext() + "\n" + finalizePrompt
+	system := p.timeContext() + "\n" + identityPrompt + "\n" + finalizePrompt
 	user := "任务：" + req.Task.Description + "\n任务标题：" + req.Task.Title +
 		"\n当前工作区：" + req.Task.Workspace
 	if req.Task.Plan != nil {

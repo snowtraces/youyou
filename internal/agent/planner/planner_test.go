@@ -806,3 +806,57 @@ func TestMaxStepsInjectedIntoPrompts(t *testing.T) {
 		t.Fatalf("expected continue user prompt to contain step budget, got: %s", bodies[1])
 	}
 }
+
+func TestIdentityPromptInjectedInPlanAndFinalize(t *testing.T) {
+	f := newFixture(t)
+	var mu sync.Mutex
+	var bodies []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		bodies = append(bodies, string(raw))
+		callIdx := len(bodies)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		content := `{"goal":"回答身份","steps":[],"direct_response":"我是呦呦（YOUYOU）。"}`
+		if callIdx > 1 {
+			content = "我是呦呦（YOUYOU）。"
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{
+				"finish_reason": "stop",
+				"message":       map[string]any{"role": "assistant", "content": content},
+			}},
+		})
+	}))
+	defer server.Close()
+	if _, err := f.models.Save(types.ModelConfigInput{
+		Name: "test", Provider: "openai-compatible", BaseURL: server.URL + "/v1",
+		Model: "test-model", IsDefault: true, Temperature: 0.1, MaxTokens: 512,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p := New(f.models, f.mem, f.reg, "proj", t.TempDir())
+	if _, err := p.Plan(context.Background(), task.PlanRequest{
+		Task: &types.Task{ID: "t-id", Title: "你是谁", Description: "你的中文名和意义是什么", Workspace: t.TempDir()},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Finalize(context.Background(), task.FinalizeRequest{
+		Task: &types.Task{ID: "t-id", Title: "你是谁", Description: "你的中文名和意义是什么", Workspace: t.TempDir()},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(bodies) != 2 {
+		t.Fatalf("expected 2 requests, got %d", len(bodies))
+	}
+	for i, body := range bodies {
+		for _, want := range []string{"呦呦", "YOUYOU", "诗经·小雅·鹿鸣", "有所呼，应有所应。始于鹿鸣，终于行动。"} {
+			if !strings.Contains(body, want) {
+				t.Fatalf("request %d missing identity text %q", i, want)
+			}
+		}
+	}
+}
