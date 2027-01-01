@@ -18,8 +18,8 @@ import (
 const (
 	previewCacheDirName      = ".preview"
 	previewCacheIndexName    = "index.json"
-	previewCacheIndexVersion = 1
-	maxWorkspacePreviewCache = 32
+	previewCacheIndexVersion = 2
+	maxWorkspacePreviewCache = 64
 )
 
 type previewCacheIndex struct {
@@ -28,6 +28,7 @@ type previewCacheIndex struct {
 }
 
 type previewCacheEntry struct {
+	TaskID          string `json:"task_id,omitempty"`
 	File            string `json:"file"`
 	SourcePath      string `json:"source_path"`
 	SourceModTimeNS int64  `json:"source_mod_time_ns"`
@@ -44,7 +45,7 @@ func previewCacheDir(workspace string) string {
 	return filepath.Join(filepath.Clean(strings.TrimSpace(workspace)), previewCacheDirName)
 }
 
-func previewCacheKey(workspace, resolvedPath string) string {
+func previewCacheFileKey(workspace, resolvedPath string) string {
 	absPath := filepath.Clean(resolvedPath)
 	ws := strings.TrimSpace(workspace)
 	if ws != "" {
@@ -66,6 +67,24 @@ func previewCacheKey(workspace, resolvedPath string) string {
 		key = strings.ToLower(key)
 	}
 	return key
+}
+
+func previewCacheKey(workspace, taskID, resolvedPath string) string {
+	fileKey := previewCacheFileKey(workspace, resolvedPath)
+	tid := strings.TrimSpace(taskID)
+	if tid == "" {
+		return fileKey
+	}
+	return tid + "|" + fileKey
+}
+
+func isFileReferencedByOtherEntry(entries map[string]previewCacheEntry, excludeKey, fileName string) bool {
+	for k, v := range entries {
+		if k != excludeKey && v.File == fileName {
+			return true
+		}
+	}
+	return false
 }
 
 func previewCacheFileName(key string, modTimeNS, size int64) string {
@@ -135,7 +154,7 @@ func isValidCacheFileName(name string) bool {
 	return filepath.Base(name) == name && strings.HasSuffix(strings.ToLower(name), ".png")
 }
 
-func loadWorkspacePreviewCache(workspace, resolvedPath string, info os.FileInfo) ([]byte, previewCacheEntry, bool) {
+func loadWorkspacePreviewCache(workspace, taskID, resolvedPath string, info os.FileInfo, isTerminal bool) ([]byte, previewCacheEntry, bool) {
 	if strings.TrimSpace(workspace) == "" || info == nil {
 		return nil, previewCacheEntry{}, false
 	}
@@ -145,12 +164,14 @@ func loadWorkspacePreviewCache(workspace, resolvedPath string, info os.FileInfo)
 	cacheDir := previewCacheDir(workspace)
 	indexPath := filepath.Join(cacheDir, previewCacheIndexName)
 	idx := loadPreviewCacheIndex(indexPath)
-	key := previewCacheKey(workspace, resolvedPath)
+	key := previewCacheKey(workspace, taskID, resolvedPath)
 	entry, ok := idx.Entries[key]
 	if !ok {
 		return nil, previewCacheEntry{}, false
 	}
-	if entry.SourceModTimeNS != info.ModTime().UnixNano() || entry.SourceSize != info.Size() {
+	// Terminal tasks keep their own pinned preview snapshot even if a later
+	// conversation turn modified the same file in the workspace.
+	if !isTerminal && (entry.SourceModTimeNS != info.ModTime().UnixNano() || entry.SourceSize != info.Size()) {
 		return nil, previewCacheEntry{}, false
 	}
 	if !isValidCacheFileName(entry.File) {
@@ -164,7 +185,7 @@ func loadWorkspacePreviewCache(workspace, resolvedPath string, info os.FileInfo)
 	return pngBytes, entry, true
 }
 
-func saveWorkspacePreviewCache(workspace, resolvedPath string, info os.FileInfo, pngBytes []byte, width, height int) {
+func saveWorkspacePreviewCache(workspace, taskID, resolvedPath string, info os.FileInfo, pngBytes []byte, width, height int) {
 	if strings.TrimSpace(workspace) == "" || info == nil || len(pngBytes) == 0 {
 		return
 	}
@@ -174,7 +195,7 @@ func saveWorkspacePreviewCache(workspace, resolvedPath string, info os.FileInfo,
 	cacheDir := previewCacheDir(workspace)
 	indexPath := filepath.Join(cacheDir, previewCacheIndexName)
 	idx := loadPreviewCacheIndex(indexPath)
-	key := previewCacheKey(workspace, resolvedPath)
+	key := previewCacheKey(workspace, taskID, resolvedPath)
 	modTimeNS := info.ModTime().UnixNano()
 	fileName := previewCacheFileName(key, modTimeNS, info.Size())
 
@@ -186,11 +207,14 @@ func saveWorkspacePreviewCache(workspace, resolvedPath string, info os.FileInfo,
 	}
 
 	if old, existed := idx.Entries[key]; existed && old.File != fileName && isValidCacheFileName(old.File) {
-		_ = os.Remove(filepath.Join(cacheDir, old.File))
+		if !isFileReferencedByOtherEntry(idx.Entries, key, old.File) {
+			_ = os.Remove(filepath.Join(cacheDir, old.File))
+		}
 	}
 
 	idx.Version = previewCacheIndexVersion
 	idx.Entries[key] = previewCacheEntry{
+		TaskID:          strings.TrimSpace(taskID),
 		File:            fileName,
 		SourcePath:      resolvedPath,
 		SourceModTimeNS: modTimeNS,
@@ -217,9 +241,10 @@ func saveWorkspacePreviewCache(workspace, resolvedPath string, info os.FileInfo,
 		})
 		toRemove := len(items) - maxWorkspacePreviewCache
 		for i := 0; i < toRemove; i++ {
-			delete(idx.Entries, items[i].key)
-			if isValidCacheFileName(items[i].file) && items[i].file != fileName {
-				_ = os.Remove(filepath.Join(cacheDir, items[i].file))
+			evicted := items[i]
+			delete(idx.Entries, evicted.key)
+			if isValidCacheFileName(evicted.file) && !isFileReferencedByOtherEntry(idx.Entries, "", evicted.file) {
+				_ = os.Remove(filepath.Join(cacheDir, evicted.file))
 			}
 		}
 	}

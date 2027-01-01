@@ -126,7 +126,7 @@ func TestPreviewTaskFileHTMLScreenshotCacheAndFallback(t *testing.T) {
 		t.Fatalf("expected cache hit with 1 capture call, got cached=%v calls=%d", second.Cached, calls)
 	}
 
-	// Update file content and fail capture -> should gracefully fall back to text.
+	// Different task with updated file and failed capture -> should gracefully fall back to text.
 	newHTML := "<!doctype html><html><body><h1>Updated</h1></body></html>"
 	if err := os.WriteFile(htmlPath, []byte(newHTML), 0o644); err != nil {
 		t.Fatalf("rewrite html: %v", err)
@@ -134,10 +134,11 @@ func TestPreviewTaskFileHTMLScreenshotCacheAndFallback(t *testing.T) {
 	future := time.Now().Add(2 * time.Second)
 	_ = os.Chtimes(htmlPath, future, future)
 
+	createRecordedGeneratedTask(t, svc, "task-preview-html-fallback", ws, htmlPath)
 	captureHTMLScreenshotFn = func(_ context.Context, _ string) ([]byte, error) {
 		return nil, errors.New("browser unavailable")
 	}
-	fallback, err := svc.PreviewTaskFile("task-preview-html", htmlPath)
+	fallback, err := svc.PreviewTaskFile("task-preview-html-fallback", htmlPath)
 	if err != nil {
 		t.Fatalf("expected graceful fallback, got error: %v", err)
 	}
@@ -219,7 +220,7 @@ func TestWorkspacePreviewCachePersistenceAndCleanup(t *testing.T) {
 	if err := json.Unmarshal(rawIdx, &idx); err != nil {
 		t.Fatalf("unmarshal index.json: %v", err)
 	}
-	key := previewCacheKey(ws, htmlPath)
+	key := previewCacheKey(ws, "task-persist-cache", htmlPath)
 	entry1, ok := idx.Entries[key]
 	if !ok {
 		t.Fatalf("expected entry for key %q in index: %+v", key, idx.Entries)
@@ -252,21 +253,95 @@ func TestWorkspacePreviewCachePersistenceAndCleanup(t *testing.T) {
 		t.Fatalf("expected cache miss after png removal, cached=%v calls=%d", recovered.Cached, calls)
 	}
 
-	// Modify source html -> should replace old png file.
+	// Terminal task keeps its pinned snapshot even if the source file changes later.
 	if err := os.WriteFile(htmlPath, []byte("<!doctype html><html><body>v2 longer content</body></html>"), 0o644); err != nil {
 		t.Fatalf("update html: %v", err)
 	}
 	future := time.Now().Add(2 * time.Second)
 	_ = os.Chtimes(htmlPath, future, future)
 
-	updated, err := svc.PreviewTaskFile("task-persist-cache", htmlPath)
+	pinned, err := svc.PreviewTaskFile("task-persist-cache", htmlPath)
 	if err != nil {
-		t.Fatalf("updated preview: %v", err)
+		t.Fatalf("pinned preview: %v", err)
 	}
-	if updated.Cached || calls != 3 {
-		t.Fatalf("expected cache miss after source change, cached=%v calls=%d", updated.Cached, calls)
+	if !pinned.Cached || calls != 2 {
+		t.Fatalf("expected terminal task snapshot to stay cached, cached=%v calls=%d", pinned.Cached, calls)
 	}
-	if _, err := os.Stat(oldPNGPath); !os.IsNotExist(err) {
-		t.Fatalf("expected obsolete png %s to be deleted", oldPNGPath)
+}
+
+func TestPreviewCacheIsolatedAcrossConversationTasks(t *testing.T) {
+	svc, _, ws := newAPIHarness(t)
+
+	htmlPath := filepath.Join(ws, "report.html")
+	if err := os.WriteFile(htmlPath, []byte("<!doctype html><html><body>version A</body></html>"), 0o644); err != nil {
+		t.Fatalf("write html v1: %v", err)
+	}
+	createRecordedGeneratedTask(t, svc, "task-A", ws, htmlPath)
+
+	orig := captureHTMLScreenshotFn
+	t.Cleanup(func() { captureHTMLScreenshotFn = orig })
+
+	pngA := []byte{0x89, 0x50, 0x4E, 0x47, 0x0A, 0x0A}
+	pngB := []byte{0x89, 0x50, 0x4E, 0x47, 0x0B, 0x0B}
+	calls := 0
+	captureHTMLScreenshotFn = func(_ context.Context, _ string) ([]byte, error) {
+		calls++
+		if calls == 1 {
+			return pngA, nil
+		}
+		return pngB, nil
+	}
+
+	previewA1, err := svc.PreviewTaskFile("task-A", htmlPath)
+	if err != nil {
+		t.Fatalf("task-A preview failed: %v", err)
+	}
+	wantA := "data:image/png;base64," + base64.StdEncoding.EncodeToString(pngA)
+	if previewA1.DataURL != wantA || previewA1.Cached {
+		t.Fatalf("unexpected task-A preview: cached=%v data_url=%s", previewA1.Cached, previewA1.DataURL)
+	}
+
+	// Task B modifies the exact same file in the workspace.
+	if err := os.WriteFile(htmlPath, []byte("<!doctype html><html><body>version B modified</body></html>"), 0o644); err != nil {
+		t.Fatalf("write html v2: %v", err)
+	}
+	future := time.Now().Add(2 * time.Second)
+	_ = os.Chtimes(htmlPath, future, future)
+	createRecordedGeneratedTask(t, svc, "task-B", ws, htmlPath)
+
+	previewB, err := svc.PreviewTaskFile("task-B", htmlPath)
+	if err != nil {
+		t.Fatalf("task-B preview failed: %v", err)
+	}
+	wantB := "data:image/png;base64," + base64.StdEncoding.EncodeToString(pngB)
+	if previewB.DataURL != wantB || previewB.Cached {
+		t.Fatalf("unexpected task-B preview: cached=%v data_url=%s", previewB.Cached, previewB.DataURL)
+	}
+
+	// Viewing task A again must still return task A's snapshot, not task B's.
+	previewA2, err := svc.PreviewTaskFile("task-A", htmlPath)
+	if err != nil {
+		t.Fatalf("task-A second preview failed: %v", err)
+	}
+	if !previewA2.Cached || previewA2.DataURL != wantA || calls != 2 {
+		t.Fatalf("expected task-A to keep its own snapshot: cached=%v calls=%d matchA=%v", previewA2.Cached, calls, previewA2.DataURL == wantA)
+	}
+
+	// Verify both entries exist in .preview/index.json.
+	rawIdx, err := os.ReadFile(filepath.Join(ws, ".preview", "index.json"))
+	if err != nil {
+		t.Fatalf("read index.json: %v", err)
+	}
+	var idx previewCacheIndex
+	if err := json.Unmarshal(rawIdx, &idx); err != nil {
+		t.Fatalf("unmarshal index.json: %v", err)
+	}
+	if idx.Version != previewCacheIndexVersion {
+		t.Fatalf("expected index version %d, got %d", previewCacheIndexVersion, idx.Version)
+	}
+	entryA, okA := idx.Entries[previewCacheKey(ws, "task-A", htmlPath)]
+	entryB, okB := idx.Entries[previewCacheKey(ws, "task-B", htmlPath)]
+	if !okA || !okB || entryA.File == entryB.File {
+		t.Fatalf("expected distinct cache entries for task-A and task-B: %+v", idx.Entries)
 	}
 }

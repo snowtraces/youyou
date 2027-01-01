@@ -13,6 +13,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/snowtraces/youyou/pkg/types"
 )
 
 const (
@@ -68,14 +70,18 @@ var textExtensions = map[string]struct{}{
 // captureHTMLScreenshotFn allows unit tests to stub headless browser rendering.
 var captureHTMLScreenshotFn = captureHTMLScreenshot
 
-func (s *Service) resolveAllowedTaskGeneratedFile(taskID, path string) (string, string, os.FileInfo, error) {
+func isTaskTerminalStatus(status types.TaskStatus) bool {
+	return status == types.TaskCompleted || status == types.TaskFailed || status == types.TaskCancelled
+}
+
+func (s *Service) resolveAllowedTaskGeneratedFile(taskID, path string) (string, string, os.FileInfo, types.TaskStatus, error) {
 	detail, err := s.GetTaskDetail(taskID)
 	if err != nil {
-		return "", "", nil, err
+		return "", "", nil, "", err
 	}
 	requestedPath, err := filepath.Abs(filepath.Clean(strings.TrimSpace(path)))
 	if err != nil {
-		return "", "", nil, fmt.Errorf("无效的文件路径: %w", err)
+		return "", "", nil, "", fmt.Errorf("无效的文件路径: %w", err)
 	}
 	allowed := false
 	for _, generatedPath := range detail.GeneratedFiles {
@@ -85,23 +91,23 @@ func (s *Service) resolveAllowedTaskGeneratedFile(taskID, path string) (string, 
 		}
 	}
 	if !allowed {
-		return "", "", nil, errors.New("该文件不在此任务成功生成的文件清单中")
+		return "", "", nil, "", errors.New("该文件不在此任务成功生成的文件清单中")
 	}
 	resolvedPath, err := filepath.EvalSymlinks(requestedPath)
 	if err != nil {
-		return "", "", nil, fmt.Errorf("生成文件不可用: %w", err)
+		return "", "", nil, "", fmt.Errorf("生成文件不可用: %w", err)
 	}
 	info, err := os.Stat(resolvedPath)
 	if err != nil {
-		return "", "", nil, fmt.Errorf("读取生成文件失败: %w", err)
+		return "", "", nil, "", fmt.Errorf("读取生成文件失败: %w", err)
 	}
 	if !info.Mode().IsRegular() {
-		return "", "", nil, errors.New("生成产物不是普通文件")
+		return "", "", nil, "", errors.New("生成产物不是普通文件")
 	}
 	if !withinAnyPath(resolvedPath, taskAllowedRoots(detail.Task.Workspace, s.core.Security.Policy())) {
-		return "", "", nil, errors.New("生成文件已移出任务的授权目录")
+		return "", "", nil, "", errors.New("生成文件已移出任务的授权目录")
 	}
-	return detail.Task.Workspace, resolvedPath, info, nil
+	return detail.Task.Workspace, resolvedPath, info, detail.Task.Status, nil
 }
 
 // PreviewTaskFile returns a safe inline preview for a generated task file.
@@ -112,7 +118,7 @@ func (s *Service) PreviewTaskFile(taskID, path string) (*FilePreview, error) {
 	if err := s.requireCore(); err != nil {
 		return nil, err
 	}
-	workspace, resolvedPath, info, err := s.resolveAllowedTaskGeneratedFile(taskID, path)
+	workspace, resolvedPath, info, taskStatus, err := s.resolveAllowedTaskGeneratedFile(taskID, path)
 	if err != nil {
 		return nil, err
 	}
@@ -138,7 +144,8 @@ func (s *Service) PreviewTaskFile(taskID, path string) (*FilePreview, error) {
 	}
 
 	if _, ok := htmlExtensions[ext]; ok {
-		if pngBytes, entry, hit := loadWorkspacePreviewCache(workspace, resolvedPath, info); hit {
+		isTerminal := isTaskTerminalStatus(taskStatus)
+		if pngBytes, entry, hit := loadWorkspacePreviewCache(workspace, taskID, resolvedPath, info, isTerminal); hit {
 			w, h := entry.Width, entry.Height
 			if w == 0 {
 				w = htmlScreenshotWidth
@@ -191,7 +198,7 @@ func (s *Service) PreviewTaskFile(taskID, path string) (*FilePreview, error) {
 			"elapsed_ms", time.Since(start).Milliseconds(),
 			"png_bytes", len(pngBytes),
 		)
-		saveWorkspacePreviewCache(workspace, resolvedPath, info, pngBytes, htmlScreenshotWidth, htmlScreenshotHeight)
+		saveWorkspacePreviewCache(workspace, taskID, resolvedPath, info, pngBytes, htmlScreenshotWidth, htmlScreenshotHeight)
 		dataURL := "data:image/png;base64," + base64.StdEncoding.EncodeToString(pngBytes)
 		shotSize := int64(len(pngBytes))
 		return &FilePreview{

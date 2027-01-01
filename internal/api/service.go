@@ -279,7 +279,7 @@ func (s *Service) OpenTaskGeneratedFile(taskID, path string, reveal bool) error 
 	if s.openPath == nil {
 		return errors.New("当前运行模式不支持打开桌面文件")
 	}
-	_, resolvedPath, _, err := s.resolveAllowedTaskGeneratedFile(taskID, path)
+	_, resolvedPath, _, _, err := s.resolveAllowedTaskGeneratedFile(taskID, path)
 	if err != nil {
 		return err
 	}
