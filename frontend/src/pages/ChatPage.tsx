@@ -1,4 +1,4 @@
-import {
+import { Fragment,
   useCallback,
   useEffect,
   useMemo,
@@ -26,7 +26,8 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import type { Message, Task } from "../api/types";
+import { ACTIVE_TASK_STATUSES, type Message, type Task } from "../api/types";
+import { ChatTaskActivity } from "../components/ChatTaskActivity";
 import { MarkdownRenderer } from "../components/MarkdownView";
 import { Button, ConfirmDialog, EmptyState, InlineNotice, Modal, SkeletonRows } from "../components/ui";
 import { useVoiceInput, type VoiceReadiness } from "../hooks/useVoiceInput";
@@ -63,6 +64,7 @@ export function ChatPage() {
     messagesFor,
     messagesLoading,
     messagesError,
+    taskDetail,
     refreshMessages,
     refreshDashboard,
     recordSentMessage,
@@ -139,6 +141,22 @@ export function ChatPage() {
     [streamingMessages, activeConversationId],
   );
   const streamSignature = activeStreams.map((item) => `${item.taskId}:${item.content.length}`).join("|");
+  const activeTaskSignature = useMemo(() => {
+    const active = tasks.filter(
+      (task) => task.conversation_id === activeConversationId && ACTIVE_TASK_STATUSES.has(task.status),
+    );
+    if (active.length === 0) return "";
+    return active
+      .map((task) => {
+        if (taskDetail?.task.id === task.id) {
+          const stepSig = (taskDetail.steps ?? []).map((s) => `${s.id}:${s.status}`).join(",");
+          const approvalCount = (taskDetail.approvals ?? []).filter((a) => a.status === "pending").length;
+          return `${task.id}:${task.status}:${stepSig}:${approvalCount}:${(taskDetail.events ?? []).length}`;
+        }
+        return `${task.id}:${task.status}`;
+      })
+      .join("|");
+  }, [tasks, activeConversationId, taskDetail]);
   const waitingForMessages = Boolean(activeConversationId) && (messagesLoading || messagesFor !== activeConversationId);
 
   const checkVoiceReady = useCallback(async (): Promise<VoiceReadiness> => {
@@ -206,7 +224,7 @@ export function ChatPage() {
       scroller.scrollTo({ top: scroller.scrollHeight, behavior: reduce ? "auto" : "smooth" });
     }, 60);
     return () => window.clearTimeout(timer);
-  }, [loadedMessages.length, activeConversationId, pendingUser, waitingForMessages, streamSignature]);
+  }, [loadedMessages.length, activeConversationId, pendingUser, waitingForMessages, streamSignature, activeTaskSignature]);
 
   const handleSend = async () => {
     const content = draft.trim();
@@ -562,17 +580,27 @@ export function ChatPage() {
             </div>
           ) : (
             <div className="message-list" role="log" aria-label="对话消息" aria-live="polite">
-              {loadedMessages.map((message) => (
-                <MessageItem
-                  key={message.id}
-                  message={message}
-                  task={message.task_id ? taskMap.get(message.task_id) : undefined}
-                  converting={convertingId === message.id}
-                  convertingAnother={convertingId !== null && convertingId !== message.id}
-                  onConvert={() => void convertMessage(message)}
-                  onSelectTask={(taskId) => selectTask(taskId)}
-                />
-              ))}
+              {loadedMessages.map((message) => {
+                const linkedTask = message.task_id ? taskMap.get(message.task_id) : undefined;
+                const showActivity = Boolean(
+                  message.role === "user" && linkedTask && ACTIVE_TASK_STATUSES.has(linkedTask.status),
+                );
+                return (
+                  <Fragment key={message.id}>
+                    <MessageItem
+                      message={message}
+                      task={linkedTask}
+                      converting={convertingId === message.id}
+                      convertingAnother={convertingId !== null && convertingId !== message.id}
+                      onConvert={() => void convertMessage(message)}
+                      onSelectTask={(taskId) => selectTask(taskId)}
+                    />
+                    {showActivity && linkedTask && (
+                      <ChatTaskActivity task={linkedTask} detail={taskDetail} />
+                    )}
+                  </Fragment>
+                );
+              })}
               {activeStreams.map((stream) => (
                 <article
                   key={`stream-${stream.taskId}`}

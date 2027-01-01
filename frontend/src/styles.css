@@ -2943,3 +2943,115 @@ textarea { min-height: 80px; }
   color: var(--muted);
 }
 .task-usage__stage-values strong { color: var(--ink); font-weight: 600; min-width: 3.5ch; text-align: right; }
+
+
+/* Ephemeral inline current-step detail stream in chat (not saved after completion) */
+.chat-live-step {
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.chat-live-step__head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line-soft);
+  background: var(--surface);
+  font-size: 11.5px;
+}
+.chat-live-step__spinner {
+  flex: none;
+  color: var(--accent);
+}
+.chat-live-step__title {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-live-step__tool {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: var(--surface-2);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--muted);
+}
+.chat-live-step__scroll {
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.chat-live-step__block {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.chat-live-step__label {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.chat-live-step__thoughts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+.chat-live-step__thoughts li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 7px;
+  align-items: baseline;
+}
+.chat-live-step__time {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--faint);
+}
+.chat-live-step__msg {
+  min-width: 0;
+  color: var(--ink-2);
+  word-break: break-word;
+}
+.chat-live-step__msg small {
+  display: block;
+  margin-top: 1px;
+  font-size: 10.5px;
+  color: var(--muted);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.chat-live-step__empty {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.chat-live-step__pre {
+  margin: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--line-soft);
+  border-radius: 4px;
+  background: var(--surface);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--ink-2);
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-x: auto;
+}
