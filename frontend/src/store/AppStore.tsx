@@ -516,6 +516,23 @@ export function AppStoreProvider({
           toast(notice.kind === "error" ? "error" : notice.kind === "success" ? "success" : "info", notice.body, notice.title);
         }
       }
+      if (type === "notification.clicked") {
+        const id = typeof event.payload?.id === "string" ? event.payload.id : "";
+        const taskId = typeof event.payload?.task_id === "string" ? event.payload.task_id : event.task_id || "";
+        if (id) {
+          setSnapshot((prev) => {
+            if (!prev?.notifications) return prev;
+            return {
+              ...prev,
+              notifications: prev.notifications.map((item) => (item.id === id ? { ...item, read: true } : item)),
+            };
+          });
+        }
+        if (taskId) {
+          navigate("tasks", { taskId });
+        }
+        return;
+      }
       if (!isAsyncEventCandidate(type)) return;
 
       if (type === "message.stream") {

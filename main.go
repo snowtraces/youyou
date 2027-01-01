@@ -190,11 +190,35 @@ func runDesktop() error {
 		DefaultContextMenuDisabled: true,
 	})
 	showWindow = func() {
-		if mainWindow != nil {
-			mainWindow.Show()
-			mainWindow.Focus()
+		if mainWindow == nil {
+			return
 		}
+		if mainWindow.IsMinimised() {
+			mainWindow.UnMinimise()
+		}
+		mainWindow.Show()
+		mainWindow.Focus()
 	}
+	notificationService.OnNotificationResponse(func(result notifications.NotificationResult) {
+		if result.Error != nil {
+			logger.Warn("native notification response error", "error", result.Error)
+			showWindow()
+			return
+		}
+		resp := result.Response
+		taskID, _ := resp.UserInfo["task_id"].(string)
+		logger.Info("native notification activated", "id", resp.ID, "action", resp.ActionIdentifier, "task_id", taskID)
+		showWindow()
+		if resp.ID != "" {
+			if err := core.Notifications.MarkRead(resp.ID); err != nil {
+				logger.Warn("mark notification read failed", "id", resp.ID, "error", err)
+			}
+		}
+		core.Bus.Publish(events.New("notification.clicked", taskID, "", map[string]any{
+			"id":      resp.ID,
+			"task_id": taskID,
+		}))
+	})
 
 	var quitting atomic.Bool
 	var quitOnce sync.Once
@@ -279,21 +303,41 @@ func deliverNativeNotification(ns *notifications.NotificationService, ev events.
 	if !ok {
 		return
 	}
-	var title, body, id string
+	var title, body, id, taskID string
 	switch n := raw.(type) {
 	case *types.Notification:
 		if n == nil {
 			return
 		}
-		title, body, id = n.Title, n.Body, n.ID
+		title, body, id, taskID = n.Title, n.Body, n.ID, n.TaskID
 	case types.Notification:
-		title, body, id = n.Title, n.Body, n.ID
+		title, body, id, taskID = n.Title, n.Body, n.ID, n.TaskID
 	case map[string]any:
 		title, _ = n["title"].(string)
 		body, _ = n["body"].(string)
 		id, _ = n["id"].(string)
+		taskID, _ = n["task_id"].(string)
 	default:
 		return
+	}
+	if taskID == "" {
+		taskID = ev.TaskID
+	}
+	title = strings.TrimSpace(title)
+	if title == "" {
+		title = "呦呦 YOUYOU"
+	}
+	body = formatNotificationBody(body, 120)
+	if body == "" {
+		body = title
+	}
+	opts := notifications.NotificationOptions{
+		ID:    id,
+		Title: title,
+		Body:  body,
+	}
+	if taskID != "" {
+		opts.Data = map[string]any{"task_id": taskID}
 	}
 	go func() {
 		defer func() {
@@ -301,10 +345,43 @@ func deliverNativeNotification(ns *notifications.NotificationService, ev events.
 				logger.Warn("native notification panic", "panic", recovered)
 			}
 		}()
-		if err := ns.SendNotification(notifications.NotificationOptions{
-			ID: id, Title: title, Body: body, ThreadID: "youyou-tasks",
-		}); err != nil {
+		logger.Info("sending native notification", "id", id, "task_id", taskID, "title_len", len([]rune(title)), "body_len", len([]rune(body)))
+		if err := ns.SendNotification(opts); err != nil {
 			logger.Warn("send native notification failed", "error", err, "id", id)
 		}
 	}()
+}
+
+// formatNotificationBody strips lightweight Markdown markers and collapses
+// newlines so Windows toast banners show readable summary text instead of raw
+// formatting characters or blank lines.
+func formatNotificationBody(raw string, maxRunes int) string {
+	lines := strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n")
+	parts := make([]string, 0, len(lines))
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		line = strings.TrimLeft(line, "#")
+		line = strings.TrimSpace(line)
+		for _, prefix := range []string{"- ", "* ", "• "} {
+			if strings.HasPrefix(line, prefix) {
+				line = strings.TrimSpace(strings.TrimPrefix(line, prefix))
+				break
+			}
+		}
+		line = strings.ReplaceAll(line, "**", "")
+		line = strings.ReplaceAll(line, "__", "")
+		line = strings.ReplaceAll(line, "`", "")
+		if line != "" {
+			parts = append(parts, line)
+		}
+	}
+	compact := strings.Join(strings.Fields(strings.Join(parts, " ")), " ")
+	runes := []rune(compact)
+	if maxRunes > 0 && len(runes) > maxRunes {
+		return strings.TrimSpace(string(runes[:maxRunes])) + "…"
+	}
+	return compact
 }
