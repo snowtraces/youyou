@@ -129,14 +129,17 @@ type streamOptions struct {
 }
 
 type chatCompletionRequest struct {
-	Model         string         `json:"model"`
-	Messages      []Message      `json:"messages"`
-	Temperature   *float64       `json:"temperature,omitempty"`
-	MaxTokens     int            `json:"max_tokens,omitempty"`
-	Stream        bool           `json:"stream,omitempty"`
-	StreamOptions *streamOptions `json:"stream_options,omitempty"`
-	Tools         []Tool         `json:"tools,omitempty"`
-	ToolChoice    any            `json:"tool_choice,omitempty"`
+	Model           string          `json:"model"`
+	Messages        []Message       `json:"messages"`
+	Temperature     *float64        `json:"temperature,omitempty"`
+	MaxTokens       int             `json:"max_tokens,omitempty"`
+	ResponseFormat  *ResponseFormat `json:"response_format,omitempty"`
+	ReasoningEffort string          `json:"reasoning_effort,omitempty"`
+	Thinking        *ThinkingConfig `json:"thinking,omitempty"`
+	Stream          bool            `json:"stream,omitempty"`
+	StreamOptions   *streamOptions  `json:"stream_options,omitempty"`
+	Tools           []Tool          `json:"tools,omitempty"`
+	ToolChoice      any             `json:"tool_choice,omitempty"`
 }
 
 // prepareRequest validates req and encodes the JSON request body. It returns
@@ -164,12 +167,15 @@ func (c *OpenAIClient) prepareRequest(req ChatRequest, stream bool) ([]byte, tim
 		return nil, 0, errors.New("model: temperature must not be negative")
 	}
 	payload := chatCompletionRequest{
-		Model:       model,
-		Messages:    req.Messages,
-		Temperature: req.Temperature,
-		MaxTokens:   req.MaxTokens,
-		Tools:       req.Tools,
-		ToolChoice:  req.ToolChoice,
+		Model:           model,
+		Messages:        req.Messages,
+		Temperature:     req.Temperature,
+		MaxTokens:       req.MaxTokens,
+		ResponseFormat:  req.ResponseFormat,
+		ReasoningEffort: strings.TrimSpace(req.ReasoningEffort),
+		Thinking:        req.Thinking,
+		Tools:           req.Tools,
+		ToolChoice:      req.ToolChoice,
 	}
 	if stream {
 		payload.Stream = true
@@ -277,6 +283,15 @@ func (c *OpenAIClient) Chat(ctx context.Context, req ChatRequest) (*ChatResponse
 		ctx = context.Background()
 	}
 	resp, reqCtx, cancel, err := c.open(ctx, req, false)
+	if err != nil && hasOptionalReasoningParams(req) && isUnsupportedOptionalParamError(err) {
+		// Gracefully fall back for OpenAI-compatible servers that reject
+		// response_format / reasoning_effort / thinking fields.
+		fallback := req
+		fallback.ResponseFormat = nil
+		fallback.ReasoningEffort = ""
+		fallback.Thinking = nil
+		resp, reqCtx, cancel, err = c.open(ctx, fallback, false)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -547,6 +562,24 @@ func readAllLimited(r io.Reader, limit int64) ([]byte, error) {
 		return nil, fmt.Errorf("response body exceeds %d bytes", limit)
 	}
 	return raw, nil
+}
+
+func hasOptionalReasoningParams(req ChatRequest) bool {
+	return req.ResponseFormat != nil || strings.TrimSpace(req.ReasoningEffort) != "" || req.Thinking != nil
+}
+
+func isUnsupportedOptionalParamError(err error) bool {
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) {
+		return false
+	}
+	if apiErr.StatusCode != http.StatusBadRequest && apiErr.StatusCode != http.StatusUnprocessableEntity {
+		return false
+	}
+	detail := strings.ToLower(apiErr.Message + " " + apiErr.Body)
+	return strings.Contains(detail, "response_format") ||
+		strings.Contains(detail, "reasoning_effort") ||
+		strings.Contains(detail, "thinking")
 }
 
 func isJSONNull(raw json.RawMessage) bool {

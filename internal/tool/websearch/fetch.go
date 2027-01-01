@@ -15,6 +15,7 @@ import (
 
 	"golang.org/x/net/html"
 
+	"github.com/snowtraces/youyou/internal/tool"
 	"github.com/snowtraces/youyou/pkg/types"
 )
 
@@ -170,6 +171,11 @@ func (f *Fetcher) Execute(ctx context.Context, raw json.RawMessage) (*types.Tool
 	if client == nil {
 		client = f.newClient()
 	}
+	tool.ReportProgress(ctx, tool.ProgressUpdate{
+		Stage:   "web.fetch",
+		Message: "正在请求网页正文",
+		Detail:  parsed.String(),
+	})
 	response, err := client.Do(request)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -191,6 +197,11 @@ func (f *Fetcher) Execute(ctx context.Context, raw json.RawMessage) (*types.Tool
 	if err != nil {
 		return failure(fmt.Errorf("读取网页响应失败: %w", err)), nil
 	}
+	tool.ReportProgress(ctx, tool.ProgressUpdate{
+		Stage:   "web.fetch",
+		Message: fmt.Sprintf("已获取响应（HTTP %d，%d KB），正在解析正文", response.StatusCode, max(1, len(body)/1024)),
+		Detail:  response.Request.URL.String(),
+	})
 	if len(body) > maxFetchBodyBytes {
 		return failure(fmt.Errorf("网页超过 %d 字节限制，未读取正文", maxFetchBodyBytes)), nil
 	}

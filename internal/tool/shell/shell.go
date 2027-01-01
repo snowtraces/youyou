@@ -12,8 +12,12 @@ import (
 	"runtime"
 	"strings"
 	"time"
+	"unicode/utf8"
+
+	"golang.org/x/text/encoding/simplifiedchinese"
 
 	"github.com/snowtraces/youyou/internal/security"
+	"github.com/snowtraces/youyou/internal/tool"
 	"github.com/snowtraces/youyou/pkg/types"
 )
 
@@ -135,10 +139,25 @@ func (a *Adapter) Execute(ctx context.Context, raw json.RawMessage) (*types.Tool
 	cmd.Dir = workDir
 	cmd.Env = mergedEnvironment(in.Env)
 	cmd.Stdin = nil
-	stdout := &limitedBuffer{limit: 512 * 1024}
-	stderr := &limitedBuffer{limit: 512 * 1024}
+	stdout := &limitedBuffer{limit: 512 * 1024, onLine: func(line string) {
+		tool.ReportProgress(ctx, tool.ProgressUpdate{
+			Stage:   a.name,
+			Message: "脚本输出：" + line,
+		})
+	}}
+	stderr := &limitedBuffer{limit: 512 * 1024, onLine: func(line string) {
+		tool.ReportProgress(ctx, tool.ProgressUpdate{
+			Stage:   a.name,
+			Message: "脚本错误输出：" + line,
+		})
+	}}
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
+	tool.ReportProgress(ctx, tool.ProgressUpdate{
+		Stage:   a.name,
+		Message: fmt.Sprintf("正在启动 %s 脚本", selected),
+		Detail:  strings.TrimSpace(in.Command),
+	})
 	preparedAt := time.Now()
 	runErr := cmd.Run()
 	duration := time.Since(preparedAt)
@@ -239,6 +258,9 @@ type limitedBuffer struct {
 	buf       bytes.Buffer
 	limit     int
 	truncated bool
+	onLine    func(string)
+	pending   string
+	lastEmit  time.Time
 }
 
 func (b *limitedBuffer) Write(p []byte) (int, error) {
@@ -254,14 +276,48 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 	} else {
 		b.truncated = true
 	}
+	if b.onLine != nil {
+		b.pending += string(p)
+		for {
+			idx := strings.IndexByte(b.pending, '\n')
+			if idx < 0 {
+				break
+			}
+			line := strings.TrimSpace(b.pending[:idx])
+			b.pending = b.pending[idx+1:]
+			if line == "" {
+				continue
+			}
+			now := time.Now()
+			if now.Sub(b.lastEmit) >= 800*time.Millisecond {
+				b.lastEmit = now
+				b.onLine(line)
+			}
+		}
+		if len(b.pending) > 4096 {
+			b.pending = b.pending[len(b.pending)-1024:]
+		}
+	}
 	return original, nil
 }
 
-func (b *limitedBuffer) String() string { return b.buf.String() }
+func (b *limitedBuffer) String() string {
+	raw := b.buf.Bytes()
+	if utf8.Valid(raw) {
+		return string(raw)
+	}
+	if runtime.GOOS == "windows" {
+		if decoded, err := simplifiedchinese.GBK.NewDecoder().Bytes(raw); err == nil && utf8.Valid(decoded) {
+			return string(decoded)
+		}
+	}
+	return string(raw)
+}
 
 func (b *limitedBuffer) Format() string {
+	text := b.String()
 	if b.truncated {
-		return fmt.Sprintf("%s\n…（输出超过 %d 字节，已截断）", b.buf.String(), b.limit)
+		return fmt.Sprintf("%s\n…（输出超过 %d 字节，已截断）", text, b.limit)
 	}
-	return b.buf.String()
+	return text
 }

@@ -628,6 +628,54 @@ func (e *Engine) publish(ev events.Event) {
 	}
 }
 
+func (e *Engine) progressContext(ctx context.Context, taskID, sessionID, stepID, defaultStage string) context.Context {
+	var (
+		mu      sync.Mutex
+		lastMsg string
+		lastAt  time.Time
+	)
+	return tool.WithProgress(ctx, func(update tool.ProgressUpdate) {
+		msg := truncateRunes(strings.TrimSpace(update.Message), 240)
+		if msg == "" {
+			return
+		}
+		stage := strings.TrimSpace(update.Stage)
+		if stage == "" {
+			stage = defaultStage
+		}
+		detail := truncateRunes(strings.TrimSpace(update.Detail), 600)
+		now := time.Now()
+		mu.Lock()
+		// Coalesce identical rapid-fire lines (e.g. tight script output loops)
+		// while always delivering stage/attempt transitions immediately.
+		if msg == lastMsg && now.Sub(lastAt) < 400*time.Millisecond {
+			mu.Unlock()
+			return
+		}
+		lastMsg = msg
+		lastAt = now
+		mu.Unlock()
+
+		payload := map[string]any{
+			"stage":   stage,
+			"message": msg,
+		}
+		if stepID != "" {
+			payload["step_id"] = stepID
+		}
+		if detail != "" {
+			payload["detail"] = detail
+		}
+		if update.Attempt > 0 {
+			payload["attempt"] = update.Attempt
+		}
+		if update.MaxAttempts > 0 {
+			payload["max_attempts"] = update.MaxAttempts
+		}
+		e.emitWithSession(taskID, sessionID, "task.progress", payload)
+	})
+}
+
 func (e *Engine) recoverTasks() ([]string, error) {
 	statuses := []types.TaskStatus{
 		types.TaskPlanning, types.TaskRunning, types.TaskRetrying,

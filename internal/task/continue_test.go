@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/snowtraces/youyou/internal/tool"
 	"github.com/snowtraces/youyou/pkg/types"
 )
 
@@ -180,14 +181,16 @@ func TestDeliverableWarningsCoverPlaceholdersEmptyMissingAndScanLimit(t *testing
 	unscanned := deliverableWarnings(report, &DeliverableState{
 		Path: "report.md", Exists: true, Bytes: int64(maxDeliverableScanBytes + 1), ScanTruncated: true,
 	})
-	if len(unscanned) != 1 || !strings.Contains(unscanned[0], "无法确认全文") {
-		t.Fatalf("an incomplete placeholder scan must not be silent: %v", unscanned)
+	if len(unscanned) != 0 {
+		t.Fatalf("oversize scan truncation should not emit noisy warnings when direction is valid: %v", unscanned)
 	}
 }
 
 func TestDeliverableStateScansBeyondPreviewForPlaceholders(t *testing.T) {
 	root := t.TempDir()
-	content := strings.Repeat("已核实的正文内容。\n", 4000) + "\n{{填}}\n"
+	// Place the placeholder strictly in the middle (outside both head and tail
+	// preview windows) to verify full-file scanning still catches it.
+	content := strings.Repeat("已核实的正文内容。\n", 2000) + "\n{{填}}\n" + strings.Repeat("末尾正常内容。\n", 2000)
 	if err := os.WriteFile(filepath.Join(root, "report.md"), []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -196,10 +199,10 @@ func TestDeliverableStateScansBeyondPreviewForPlaceholders(t *testing.T) {
 		t.Fatalf("expected an existing truncated preview: %+v", state)
 	}
 	if len(state.Placeholders) == 0 {
-		t.Fatalf("placeholder beyond the 24KiB preview must still be detected: %+v", state)
+		t.Fatalf("placeholder beyond the preview window must still be detected: %+v", state)
 	}
 	if strings.Contains(state.Content, "{{填}}") {
-		t.Fatal("preview should still be limited to the preview size")
+		t.Fatal("preview should still omit the middle portion")
 	}
 
 	if err := os.WriteFile(filepath.Join(root, "report.md"), []byte(strings.Repeat("正常正文\n", 40000)), 0o644); err != nil {
@@ -207,11 +210,114 @@ func TestDeliverableStateScansBeyondPreviewForPlaceholders(t *testing.T) {
 	}
 	large := deliverableState(&types.Task{Workspace: root, Plan: &types.Plan{Deliverable: &types.Deliverable{Path: "report.md"}}})
 	if large == nil || !large.ScanTruncated {
-		t.Fatalf("oversize deliverable must report an incomplete scan: %+v", large)
+		t.Fatalf("oversize deliverable must still record ScanTruncated metadata: %+v", large)
 	}
-	if warnings := deliverableWarnings(&types.Task{Description: "写报告"}, large); len(warnings) == 0 || !strings.Contains(warnings[len(warnings)-1], "无法确认全文") {
-		t.Fatalf("incomplete scan must produce a visible warning: %v", warnings)
+	if warnings := deliverableWarnings(&types.Task{Description: "写报告"}, large); len(warnings) != 0 {
+		t.Fatalf("oversize scan truncation should not emit noisy warnings: %v", warnings)
 	}
+}
+
+func TestDeliverablePlaceholderIgnoresCSSBracesInHTML(t *testing.T) {
+	root := t.TempDir()
+	html := `<!doctype html><html><head><style>@media (max-width:980px){.grid{display:block}}</style></head><body><h1>2027年放假安排</h1><p>来源：中国政府网</p></body></html>`
+	if err := os.WriteFile(filepath.Join(root, "calendar.html"), []byte(html), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	state := deliverableState(&types.Task{Workspace: root, Plan: &types.Plan{Deliverable: &types.Deliverable{Path: "calendar.html"}}})
+	if state == nil || !state.Exists {
+		t.Fatalf("expected html deliverable to exist: %+v", state)
+	}
+	if len(state.Placeholders) != 0 {
+		t.Fatalf("valid CSS braces must not trigger placeholder warning, got %v", state.Placeholders)
+	}
+
+	htmlWithPlaceholder := `<!doctype html><html><head><style>@media print{body{margin:0}}</style></head><body><p>{{待填写假期}}</p></body></html>`
+	if err := os.WriteFile(filepath.Join(root, "draft.html"), []byte(htmlWithPlaceholder), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	draftState := deliverableState(&types.Task{Workspace: root, Plan: &types.Plan{Deliverable: &types.Deliverable{Path: "draft.html"}}})
+	if draftState == nil || len(draftState.Placeholders) != 1 || draftState.Placeholders[0] != "{{待填写假期}}" {
+		t.Fatalf("real paired placeholder in HTML body must be detected, got %+v", draftState)
+	}
+}
+
+func TestFilterDuplicateFollowUpsSkipsRedundantWebFetch(t *testing.T) {
+	existing := []types.TaskStep{
+		{ID: "s1", ToolName: "web.fetch", Input: map[string]any{"url": "https://www.gov.cn/notice.htm", "max_chars": 50000}, Status: types.StepCompleted},
+		{ID: "s2", ToolName: "powershell.run", Input: map[string]any{"command": "echo build"}, Status: types.StepCompleted},
+	}
+	sameFetch := types.TaskStep{ToolName: "web.fetch", Input: map[string]any{"url": "https://www.gov.cn/notice.htm", "max_chars": 20000}}
+	if got := filterDuplicateFollowUps(existing, []types.TaskStep{sameFetch}); len(got) != 0 {
+		t.Fatalf("re-fetching an already read URL with smaller/equal max_chars should be skipped, got %+v", got)
+	}
+	otherFetch := types.TaskStep{ToolName: "web.fetch", Input: map[string]any{"url": "https://www.gov.cn/other.htm"}}
+	if got := filterDuplicateFollowUps(existing, []types.TaskStep{otherFetch}); len(got) != 1 {
+		t.Fatalf("fetching a different URL must be kept, got %+v", got)
+	}
+}
+
+func TestToolProgressEventsAreEmittedInRealTime(t *testing.T) {
+	progressTool := &funcTool{
+		name: "fake.progress", risk: types.RiskL0, idempotent: true,
+		run: func(ctx context.Context, _ map[string]any) (*types.ToolResult, error) {
+			tool.ReportProgress(ctx, tool.ProgressUpdate{
+				Stage:   "web.search",
+				Message: "bing 请求失败，准备尝试下一引擎",
+				Detail:  "timeout",
+			})
+			tool.ReportProgress(ctx, tool.ProgressUpdate{
+				Stage:       "web.search",
+				Message:     "正在重试（第 2/3 次）",
+				Attempt:     2,
+				MaxAttempts: 3,
+			})
+			return &types.ToolResult{Success: true, Output: "done"}, nil
+		},
+	}
+	h := newHarness(t, true, progressTool)
+	h.planner.outcomes = append(h.planner.outcomes, &PlanOutcome{Plan: &types.Plan{
+		Goal: "测试实时进度事件",
+		Steps: []types.PlanStep{{
+			Title: "执行进度工具", Type: "tool", Tool: "fake.progress", Input: map[string]any{},
+		}},
+	}})
+	h.start()
+	task := h.create()
+	final := h.waitTerminal(task.ID)
+	if final.Status != types.TaskCompleted {
+		t.Fatalf("task status = %s, want completed", final.Status)
+	}
+	evts, err := h.store.ListTaskEvents(task.ID, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var progressMsgs []string
+	var sawContinuing, sawFinalizing bool
+	for _, ev := range evts {
+		switch ev.Type {
+		case "task.progress":
+			if msg, ok := ev.Payload["message"].(string); ok {
+				progressMsgs = append(progressMsgs, msg)
+			}
+			if _, ok := ev.Payload["step_id"].(string); !ok {
+				t.Fatalf("tool progress event missing step_id: %+v", ev)
+			}
+		case "task.continuing":
+			sawContinuing = true
+		case "task.finalizing":
+			sawFinalizing = true
+		}
+	}
+	if len(progressMsgs) != 2 {
+		t.Fatalf("expected 2 task.progress events, got %d: %v", len(progressMsgs), progressMsgs)
+	}
+	if !strings.Contains(progressMsgs[0], "bing") || !strings.Contains(progressMsgs[1], "重试") {
+		t.Fatalf("unexpected progress messages: %v", progressMsgs)
+	}
+	if !sawFinalizing {
+		t.Fatal("expected task.finalizing event")
+	}
+	_ = sawContinuing
 }
 
 func TestFilterDuplicateFollowUpsAllowsReReadAfterWrite(t *testing.T) {

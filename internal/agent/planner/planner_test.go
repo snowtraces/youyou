@@ -3,6 +3,8 @@ package planner
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -418,7 +420,7 @@ func TestModelPlannerCarriesDeliverableTimeAndContinuesFromRealEvidence(t *testi
 	mu.Unlock()
 	for _, want := range []string{
 		`\"deliverable\"`, "requirements", "当前时间", "2026-12-31", "web.fetch",
-		"不要停在摘要", "不是提示词", "回读核验", "filesystem.read", "不表示目标达成",
+		"不要停在摘要", "不是提示词", "整体方向", "filesystem.read", "不表示目标达成",
 	} {
 		if !strings.Contains(planRequest, want) {
 			t.Fatalf("planning prompt missing %q: %s", want, planRequest)
@@ -472,7 +474,7 @@ func TestModelPlannerCarriesDeliverableTimeAndContinuesFromRealEvidence(t *testi
 	finalizeRequest := string(requests[2])
 	mu.Unlock()
 	for _, want := range []string{
-		"结果整理器", "交付物契约", "交付物实际内容", "{{填}}", "实际文件仍有", "任务尚未完成",
+		"结果整理器", "交付物契约", "交付物状态摘要", "{{填}}", "实际文件仍有", "任务尚未完成",
 		"不得凭", "2026-12-31",
 	} {
 		if !strings.Contains(finalizeRequest, want) {
@@ -607,5 +609,134 @@ func TestRepairRetriesTransientFailureWithCompactContextAndLocalFallback(t *test
 		if !strings.Contains(rawRequest, want) {
 			t.Fatalf("repair prompt missing %q", want)
 		}
+	}
+}
+
+func TestFinalizeContextCompactionSkipsRedundantStepsAndTrimsDeliverable(t *testing.T) {
+	steps := []types.TaskStep{
+		{
+			Title: "列出目录", ToolName: "filesystem.list", Status: types.StepCompleted,
+			Output: &types.ToolResult{Success: true, Output: "a.html\nb.txt"},
+		},
+		{
+			Title: "抓取官方通知", ToolName: "web.fetch", Status: types.StepCompleted,
+			Output: &types.ToolResult{Success: true, Output: "2027年放假安排：元旦1月1日至3日"},
+		},
+		{
+			Title: "回读交付物", ToolName: "filesystem.read", Status: types.StepCompleted,
+			Input:  map[string]any{"path": "report.html"},
+			Output: &types.ToolResult{Success: true, Output: "<html>重复全文内容</html>"},
+		},
+		{
+			Title: "空输出步骤", ToolName: "powershell.run", Status: types.StepCompleted,
+			Output: &types.ToolResult{Success: true, Output: "   "},
+		},
+		{
+			Title: "脚本摘要", ToolName: "powershell.run", Status: types.StepCompleted,
+			Output: &types.ToolResult{Success: true, Output: "OK generated report.html"},
+		},
+	}
+	outputs := selectFinalizeStepOutputs(steps, "report.html")
+	if len(outputs) != 2 {
+		t.Fatalf("expected only web.fetch and powershell summary, got %d: %+v", len(outputs), outputs)
+	}
+	if outputs[0]["tool"] != "web.fetch" || outputs[1]["tool"] != "powershell.run" {
+		t.Fatalf("unexpected step order or filtering: %+v", outputs)
+	}
+
+	state := compactDeliverableStateForFinalize(&task.DeliverableState{
+		Path:    "report.html",
+		Exists:  true,
+		Bytes:   20480,
+		Content: strings.Repeat("正文摘要", 400),
+	})
+	if state == nil || !state.Truncated {
+		t.Fatalf("expected finalize deliverable preview to be trimmed: %+v", state)
+	}
+	if gotLen := len([]rune(state.Content)); gotLen > maxFinalizePreviewRunes+2 {
+		t.Fatalf("finalize deliverable preview too long: %d runes", gotLen)
+	}
+}
+
+func TestPlanWithModelHandlesEmptyContentWithoutEchoingEmptyAssistant(t *testing.T) {
+	f := newFixture(t)
+	var mu sync.Mutex
+	var requests []string
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		requests = append(requests, string(body))
+		calls++
+		attempt := calls
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if attempt == 1 {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"choices": []map[string]any{{
+					"finish_reason": "stop",
+					"message":       map[string]any{"role": "assistant", "content": ""},
+				}},
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{
+				"finish_reason": "stop",
+				"message":       map[string]any{"role": "assistant", "content": `{"goal":"回复","steps":[],"direct_response":"当前没有图片生成工具"}`},
+			}},
+		})
+	}))
+	defer server.Close()
+	if _, err := f.models.Save(types.ModelConfigInput{
+		Name: "test", Provider: "openai-compatible", BaseURL: server.URL + "/v1",
+		Model: "test-model", IsDefault: true, Temperature: 0.1, MaxTokens: 512,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p := New(f.models, f.mem, f.reg, "proj", t.TempDir())
+	out, err := p.Plan(context.Background(), task.PlanRequest{
+		Task: &types.Task{ID: "t-empty", Title: "生成一个图片", Description: "生成一个图片", Workspace: t.TempDir()},
+	})
+	if err != nil {
+		t.Fatalf("expected second attempt to recover, got error: %v", err)
+	}
+	if out.DirectResponse != "当前没有图片生成工具" {
+		t.Fatalf("unexpected direct response: %+v", out)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(requests) != 2 {
+		t.Fatalf("expected 2 requests, got %d", len(requests))
+	}
+	var payload struct {
+		Messages []map[string]any `json:"messages"`
+	}
+	if err := json.Unmarshal([]byte(requests[1]), &payload); err != nil {
+		t.Fatal(err)
+	}
+	for _, msg := range payload.Messages {
+		if msg["role"] == "assistant" && strings.TrimSpace(fmt.Sprint(msg["content"])) == "" {
+			t.Fatalf("must not echo an empty assistant message on retry: %+v", payload.Messages)
+		}
+	}
+}
+
+func TestTryRepairPlanJSON(t *testing.T) {
+	missingDeliverableBrace := `{"goal":"g","deliverable":{"path":"a.html","requirements":["r1"],"steps":[{"title":"s","type":"tool","tool":"web.search","input":{"query":"q"}}],"direct_response":""}`
+	fixed, note, ok := tryRepairPlanJSON(missingDeliverableBrace)
+	if !ok || !json.Valid([]byte(fixed)) {
+		t.Fatalf("expected deliverable missing } repair to succeed, got ok=%v note=%q fixed=%s", ok, note, fixed)
+	}
+
+	missingTrailing := `{"goal":"g","steps":[{"title":"s","type":"tool","tool":"web.search","input":{"query":"q"}}],"direct_response":""`
+	fixed2, note2, ok2 := tryRepairPlanJSON(missingTrailing)
+	if !ok2 || !json.Valid([]byte(fixed2)) {
+		t.Fatalf("expected trailing } repair to succeed, got ok=%v note=%q fixed=%s", ok2, note2, fixed2)
+	}
+
+	broken := `{"goal":"unterminated`
+	if _, _, ok3 := tryRepairPlanJSON(broken); ok3 {
+		t.Fatal("must not repair unterminated string JSON")
 	}
 }

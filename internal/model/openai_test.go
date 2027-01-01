@@ -651,3 +651,45 @@ func TestOpenAIChat_Validation(t *testing.T) {
 		})
 	}
 }
+
+func TestOpenAIChat_OptionalReasoningParamsAndFallback(t *testing.T) {
+	calls := 0
+	var bodies []string
+	srv := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, string(raw))
+		calls++
+		if calls == 1 {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"message":"unknown field reasoning_effort"}}`))
+			return
+		}
+		writeJSON(w, `{"choices":[{"message":{"role":"assistant","content":"{\"ok\":true}"},"finish_reason":"stop"}]}`)
+	})
+	client := newTestClient(t, srv.URL, nil)
+	resp, err := client.Chat(context.Background(), ChatRequest{
+		Messages:        []Message{{Role: RoleUser, Content: "plan"}},
+		ResponseFormat:  JSONObjectResponseFormat(),
+		ReasoningEffort: "medium",
+		Thinking:        &ThinkingConfig{Type: "enabled"},
+	})
+	if err != nil {
+		t.Fatalf("expected fallback to succeed, got %v", err)
+	}
+	if resp.Content != `{"ok":true}` {
+		t.Fatalf("unexpected content: %q", resp.Content)
+	}
+	if calls != 2 {
+		t.Fatalf("expected 2 calls (initial + fallback), got %d", calls)
+	}
+	for _, want := range []string{`"response_format":{"type":"json_object"}`, `"reasoning_effort":"medium"`, `"thinking":{"type":"enabled"}`} {
+		if !strings.Contains(bodies[0], want) {
+			t.Fatalf("first request missing %s: %s", want, bodies[0])
+		}
+	}
+	for _, unwanted := range []string{`"response_format"`, `"reasoning_effort"`, `"thinking"`} {
+		if strings.Contains(bodies[1], unwanted) {
+			t.Fatalf("fallback request should omit %s: %s", unwanted, bodies[1])
+		}
+	}
+}

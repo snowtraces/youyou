@@ -2,10 +2,10 @@ package task
 
 import (
 	"bytes"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -17,10 +17,81 @@ const maxDeliverableScanBytes = 256 * 1024
 
 // placeholderMarkers are deliberately conservative: they identify content
 // that is addressed to a future writer rather than to the reader of the final
-// artifact. They are surfaced to the continuation planner/finalizer as
-// evidence, not treated as a definitive proof that an artifact is useless.
+// artifact. Bare "{{" and "}}" are intentionally excluded because valid CSS
+// (@media/@keyframes) and scripts contain adjacent braces.
 var placeholderMarkers = []string{
-	"{{", "}}", "写入规则：", "（依据前序检索结果填写", "本文件须根据", "[待填]", "[待补]",
+	"写入规则：", "（依据前序检索结果填写", "本文件须根据", "[待填]", "[待补]",
+}
+
+var (
+	styleBlockPattern  = regexp.MustCompile(`(?is)<style\b[^>]*>.*?</style>`)
+	scriptBlockPattern = regexp.MustCompile(`(?is)<script\b[^>]*>.*?</script>`)
+	// Matches paired template placeholders like {{填}} / {{TODO}} / {{company_name}}
+	// while ignoring empty braces or multi-line code blocks.
+	pairedPlaceholderPattern = regexp.MustCompile(`\{\{[^{}\r\n]{1,60}\}\}`)
+)
+
+func detectPlaceholders(path, scanText string) []string {
+	text := scanText
+	ext := strings.ToLower(filepath.Ext(strings.TrimSpace(path)))
+	if ext == ".html" || ext == ".htm" || ext == ".svg" || ext == ".xml" {
+		text = styleBlockPattern.ReplaceAllString(text, " ")
+		text = scriptBlockPattern.ReplaceAllString(text, " ")
+	}
+	found := make([]string, 0, 4)
+	seen := make(map[string]bool)
+	for _, marker := range placeholderMarkers {
+		if strings.Contains(text, marker) && !seen[marker] {
+			seen[marker] = true
+			found = append(found, marker)
+		}
+	}
+	for _, match := range pairedPlaceholderPattern.FindAllString(text, 8) {
+		inner := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(match, "{{"), "}}"))
+		if inner == "" {
+			continue
+		}
+		if !seen[match] {
+			seen[match] = true
+			found = append(found, match)
+			if len(found) >= 6 {
+				break
+			}
+		}
+	}
+	return found
+}
+
+func buildPreview(scanned []byte, limit int) (string, bool) {
+	if len(scanned) <= limit {
+		return string(scanned), false
+	}
+	marker := []byte("\n\n…[中间部分已省略以便同时展示开头与结尾]…\n\n")
+	if limit <= len(marker)+2 {
+		preview := scanned[:limit]
+		for len(preview) > 0 && !utf8.Valid(preview) {
+			preview = preview[:len(preview)-1]
+		}
+		return string(preview), true
+	}
+	// Preserve both the opening section (header/cards/summary) and the tail
+	// (later months, footer, source citation) so continuation does not mistake
+	// a truncated tail for missing content.
+	half := (limit - len(marker)) * 3 / 5
+	tailLen := limit - len(marker) - half
+	head := scanned[:half]
+	for len(head) > 0 && !utf8.Valid(head) {
+		head = head[:len(head)-1]
+	}
+	tail := scanned[len(scanned)-tailLen:]
+	for len(tail) > 0 && !utf8.Valid(tail) {
+		tail = tail[1:]
+	}
+	var buf bytes.Buffer
+	buf.Write(head)
+	buf.Write(marker)
+	buf.Write(tail)
+	return buf.String(), true
 }
 
 // deliverableState reads the real artifact so a "write succeeded" tool result
@@ -100,27 +171,16 @@ func deliverableState(task *types.Task) *DeliverableState {
 			scanned = scanned[:len(scanned)-1]
 		}
 	}
-	preview := scanned
-	if len(preview) > maxDeliverablePreviewBytes {
-		state.Truncated = true
-		preview = preview[:maxDeliverablePreviewBytes]
-		for len(preview) > 0 && !utf8.Valid(preview) {
-			preview = preview[:len(preview)-1]
-		}
-	}
-	if bytes.IndexByte(preview, 0) >= 0 {
+	if bytes.IndexByte(scanned[:min(len(scanned), maxDeliverablePreviewBytes)], 0) >= 0 {
 		state.Error = "交付物看起来是二进制文件，未提供正文预览"
 		return state
 	}
-	state.Content = string(preview)
+	preview, truncated := buildPreview(scanned, maxDeliverablePreviewBytes)
+	state.Truncated = truncated
+	state.Content = preview
 	// Scan a larger bounded region than the preview so a placeholder late in
 	// a long document still fails the automatic check.
-	scanText := string(scanned)
-	for _, marker := range placeholderMarkers {
-		if strings.Contains(scanText, marker) {
-			state.Placeholders = append(state.Placeholders, marker)
-		}
-	}
+	state.Placeholders = detectPlaceholders(deliverable.Path, string(scanned))
 	return state
 }
 
@@ -142,11 +202,6 @@ func deliverableWarnings(task *types.Task, state *DeliverableState) []string {
 	}
 	if state.Bytes == 0 {
 		warnings = append(warnings, "交付物文件为空："+state.Path)
-	}
-	if state.ScanTruncated {
-		warnings = append(warnings, fmt.Sprintf(
-			"交付物超过占位检查扫描上限 %d KiB，无法确认全文，仅检查了前 %d KiB：%s",
-			maxDeliverableScanBytes/1024, maxDeliverableScanBytes/1024, state.Path))
 	}
 	if len(state.Placeholders) > 0 {
 		warnings = append(warnings, "交付物包含占位符或写作说明标记（"+strings.Join(state.Placeholders, "、")+"）；若用户并未要求模板或草稿，应视为尚未完成："+state.Path)

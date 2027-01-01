@@ -221,6 +221,44 @@ func TestTaskGeneratedFilesPreferFinalWorkspaceArtifacts(t *testing.T) {
 	}
 }
 
+func TestTaskGeneratedFilesIncludeHTMLAndDeclaredDeliverable(t *testing.T) {
+	_, core, workspaceRoot := newAPIHarness(t)
+	taskID := "task-html-deliverable"
+	taskWorkspace := filepath.Join(workspaceRoot, taskID)
+	if err := os.MkdirAll(taskWorkspace, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	htmlPath := filepath.Join(taskWorkspace, "2027年放假安排日历信息图.html")
+	if err := os.WriteFile(htmlPath, []byte("<!doctype html><html><body>ok</body></html>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	scriptPath := filepath.Join(taskWorkspace, "build.ps1")
+	if err := os.WriteFile(scriptPath, []byte("Write-Output ok"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	task := &types.Task{
+		ID: taskID, Title: "制作日历信息图", Description: "生成 HTML",
+		Status: types.TaskCompleted, Source: "chat", TaskType: "chat", Workspace: taskWorkspace,
+		CreatedAt: types.NowMS() - 1000, UpdatedAt: types.NowMS(), CompletedAt: types.NowMS(),
+	}
+	if err := core.Store.CreateTask(task); err != nil {
+		t.Fatal(err)
+	}
+	if err := core.Store.ReplacePlan(task.ID, &types.Plan{
+		Goal:        "生成 HTML 信息图",
+		Deliverable: &types.Deliverable{Path: "2027年放假安排日历信息图.html"},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	detail, err := NewService(core).GetTaskDetail(task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(detail.GeneratedFiles) != 1 || detail.GeneratedFiles[0] != htmlPath {
+		t.Fatalf("generated files = %v, want only html deliverable %q", detail.GeneratedFiles, htmlPath)
+	}
+}
+
 func TestAPIToolToggleAndScheduleLifecycle(t *testing.T) {
 	svc, core, _ := newAPIHarness(t)
 	tools, err := svc.SetToolEnabled("filesystem.search", false)

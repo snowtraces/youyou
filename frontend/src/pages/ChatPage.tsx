@@ -213,7 +213,7 @@ export function ChatPage() {
       const resolvedConversation = result.user_message.conversation_id;
       if (!targetConversation) {
         await refreshDashboard(true);
-        navigate("chat", { conversationId: resolvedConversation });
+        navigate("chat", { conversationId: resolvedConversation, taskId: result.task?.id });
       } else {
         recordSentMessage(result);
         await refreshDashboard(true);

@@ -210,6 +210,6 @@ func (s *Service) Provider(cfg *types.ModelConfig) (model.Provider, error) {
 		return nil, err
 	}
 	return model.NewOpenAIClient(model.OpenAIConfig{
-		BaseURL: cfg.BaseURL, APIKey: key, Model: cfg.Model, Timeout: 90 * time.Second,
+		BaseURL: cfg.BaseURL, APIKey: key, Model: cfg.Model, Timeout: 180 * time.Second,
 	})
 }

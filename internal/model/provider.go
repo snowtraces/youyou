@@ -94,14 +94,33 @@ type FunctionDefinition struct {
 	Parameters  map[string]any `json:"parameters,omitempty"`
 }
 
+// ResponseFormat constrains the shape of the model output (e.g. "json_object").
+type ResponseFormat struct {
+	Type string `json:"type"`
+}
+
+// JSONObjectResponseFormat requests a valid JSON object from OpenAI-compatible endpoints.
+func JSONObjectResponseFormat() *ResponseFormat {
+	return &ResponseFormat{Type: "json_object"}
+}
+
+// ThinkingConfig toggles explicit thinking/reasoning mode on providers that
+// accept a "thinking" object (e.g. DeepSeek/Zhipu/compatible gateways).
+type ThinkingConfig struct {
+	Type string `json:"type"`
+}
+
 // ChatRequest is the provider-agnostic completion request. Timeout and APIKey
 // are transport options and are never sent to the model server.
 type ChatRequest struct {
-	Model       string    `json:"model,omitempty"`
-	Messages    []Message `json:"messages"`
-	Temperature *float64  `json:"temperature,omitempty"`
-	MaxTokens   int       `json:"max_tokens,omitempty"`
-	Tools       []Tool    `json:"tools,omitempty"`
+	Model           string          `json:"model,omitempty"`
+	Messages        []Message       `json:"messages"`
+	Temperature     *float64        `json:"temperature,omitempty"`
+	MaxTokens       int             `json:"max_tokens,omitempty"`
+	ResponseFormat  *ResponseFormat `json:"response_format,omitempty"`
+	ReasoningEffort string          `json:"reasoning_effort,omitempty"`
+	Thinking        *ThinkingConfig `json:"thinking,omitempty"`
+	Tools           []Tool          `json:"tools,omitempty"`
 	// ToolChoice is passed through unchanged: "auto", "none", "required" or a
 	// provider-specific object.
 	ToolChoice any `json:"tool_choice,omitempty"`

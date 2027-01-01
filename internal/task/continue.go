@@ -49,7 +49,15 @@ func (e *Engine) continueOrFinalize(ctx context.Context, taskID string) {
 		messages, _ = e.store.ListRecentMessages(task.ConversationID, 20)
 	}
 	round := rounds + 1
-	outcome, err := continuation.Continue(ctx, ContinueRequest{
+	msg := "正在根据结果规划下一步"
+	if round > 1 {
+		msg = fmt.Sprintf("正在根据结果规划下一步（第 %d 轮）", round)
+	}
+	e.emitWithSession(taskID, task.ConversationID, "task.continuing", map[string]any{
+		"round": round, "max_rounds": e.cfg.MaxContinuationRounds,
+		"message": msg,
+	})
+	outcome, err := continuation.Continue(e.progressContext(ctx, taskID, task.ConversationID, "", "continuing"), ContinueRequest{
 		Task: task, Messages: messages, Steps: steps,
 		DeliverableState: deliverableState(task), Round: round, MaxRounds: e.cfg.MaxContinuationRounds,
 	})
@@ -158,13 +166,32 @@ func readOnlyInvocation(toolName string) bool {
 // step is kept (for example re-reading the report that was just rewritten).
 func filterDuplicateFollowUps(existing, candidates []types.TaskStep) []types.TaskStep {
 	history := make([]types.TaskStep, 0, len(existing)+len(candidates))
+	fetchedURLs := make(map[string]int)
 	for _, step := range existing {
 		if step.Status == types.StepCompleted {
 			history = append(history, step)
+			if step.ToolName == "web.fetch" {
+				if u, maxChars := fetchCallKey(step.Input); u != "" {
+					if maxChars > fetchedURLs[u] {
+						fetchedURLs[u] = maxChars
+					}
+				}
+			}
 		}
 	}
 	accepted := make([]types.TaskStep, 0, len(candidates))
 	for _, candidate := range candidates {
+		if candidate.ToolName == "web.fetch" {
+			if u, maxChars := fetchCallKey(candidate.Input); u != "" {
+				if prevMax, seen := fetchedURLs[u]; seen && maxChars <= prevMax {
+					continue
+				}
+				fetchedURLs[u] = maxChars
+			}
+			history = append(history, candidate)
+			accepted = append(accepted, candidate)
+			continue
+		}
 		if !readOnlyInvocation(candidate.ToolName) {
 			// Never suppress a write, shell command or other state-changing
 			// tool: an identical call may be intentional (retry, rebuild,
@@ -195,4 +222,27 @@ func filterDuplicateFollowUps(existing, candidates []types.TaskStep) []types.Tas
 		accepted = append(accepted, candidate)
 	}
 	return accepted
+}
+
+func fetchCallKey(input map[string]any) (string, int) {
+	if input == nil {
+		return "", 0
+	}
+	rawURL, _ := input["url"].(string)
+	u := strings.TrimSpace(rawURL)
+	if u == "" {
+		return "", 0
+	}
+	maxChars := 12000
+	switch v := input["max_chars"].(type) {
+	case float64:
+		if v > 0 {
+			maxChars = int(v)
+		}
+	case int:
+		if v > 0 {
+			maxChars = v
+		}
+	}
+	return u, maxChars
 }

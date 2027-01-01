@@ -12,9 +12,9 @@ import (
 )
 
 var finalArtifactExtensions = map[string]struct{}{
-	".docx": {}, ".gif": {}, ".jpeg": {}, ".jpg": {}, ".mp3": {}, ".mp4": {},
-	".mov": {}, ".pdf": {}, ".png": {}, ".pptx": {}, ".svg": {}, ".wav": {},
-	".webp": {}, ".xlsx": {}, ".zip": {},
+	".csv": {}, ".docx": {}, ".gif": {}, ".htm": {}, ".html": {}, ".jpeg": {}, ".jpg": {},
+	".md": {}, ".mp3": {}, ".mp4": {}, ".mov": {}, ".pdf": {}, ".png": {}, ".pptx": {},
+	".svg": {}, ".wav": {}, ".webp": {}, ".xlsx": {}, ".zip": {},
 }
 
 func taskGeneratedFiles(detail *types.TaskDetail, policy security.Policy) ([]string, error) {
@@ -77,10 +77,43 @@ func taskGeneratedFiles(detail *types.TaskDetail, policy security.Policy) ([]str
 		}
 	}
 
+	if strings.TrimSpace(detail.Task.Workspace) != "" {
+		if delivPath := declaredDeliverablePath(detail.Task); delivPath != "" {
+			if info, statErr := os.Stat(delivPath); statErr == nil && info.Mode().IsRegular() {
+				addGeneratedPath(artifacts, delivPath)
+			}
+		}
+	}
+
 	if len(artifacts) > 0 {
 		return sortedGeneratedPaths(artifacts), nil
 	}
 	return sortedGeneratedPaths(recorded), nil
+}
+
+func declaredDeliverablePath(task types.Task) string {
+	if task.Plan == nil || task.Plan.Deliverable == nil {
+		return ""
+	}
+	raw := strings.TrimSpace(task.Plan.Deliverable.Path)
+	workspace := strings.TrimSpace(task.Workspace)
+	if raw == "" || workspace == "" {
+		return ""
+	}
+	absWorkspace, err := filepath.Abs(filepath.Clean(workspace))
+	if err != nil {
+		return ""
+	}
+	target := filepath.FromSlash(raw)
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(absWorkspace, target)
+	}
+	target = filepath.Clean(target)
+	rel, err := filepath.Rel(absWorkspace, target)
+	if err != nil || filepath.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return ""
+	}
+	return target
 }
 
 func addGeneratedPath(paths map[string]string, path string) {

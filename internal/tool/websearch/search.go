@@ -18,6 +18,7 @@ import (
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/charset"
 
+	"github.com/snowtraces/youyou/internal/tool"
 	"github.com/snowtraces/youyou/pkg/types"
 )
 
@@ -145,6 +146,26 @@ func (a *Adapter) Execute(ctx context.Context, raw json.RawMessage) (*types.Tool
 			rejectedAttempts := 0
 			requestFailed := false
 			for attempt := 1; attempt <= attempts; attempt++ {
+				if index > 0 && attempt == 1 {
+					tool.ReportProgress(ctx, tool.ProgressUpdate{
+						Stage:   "web.search",
+						Message: fmt.Sprintf("原查询结果不匹配，切换简化关键词使用 %s 检索", engine),
+						Detail:  query,
+					})
+				} else if attempt > 1 {
+					tool.ReportProgress(ctx, tool.ProgressUpdate{
+						Stage:       "web.search",
+						Message:     fmt.Sprintf("%s 结果相关性不足，正在重试（第 %d/%d 次）", engine, attempt, attempts),
+						Detail:      query,
+						Attempt:     attempt,
+						MaxAttempts: attempts,
+					})
+				} else {
+					tool.ReportProgress(ctx, tool.ProgressUpdate{
+						Stage:   "web.search",
+						Message: fmt.Sprintf("正在使用 %s 检索：%s", engine, query),
+					})
+				}
 				var err error
 				switch engine {
 				case "bing":
@@ -164,6 +185,11 @@ func (a *Adapter) Execute(ctx context.Context, raw json.RawMessage) (*types.Tool
 					return failure(fmt.Errorf("不支持的搜索引擎 %q", engine)), nil
 				}
 				if err != nil {
+					tool.ReportProgress(ctx, tool.ProgressUpdate{
+						Stage:   "web.search",
+						Message: fmt.Sprintf("%s 请求失败，准备尝试下一引擎", engine),
+						Detail:  cleanSearchText(err.Error(), maxProviderErrorRunes),
+					})
 					failures = append(failures, engine+": "+err.Error())
 					requestFailed = true
 					break

@@ -479,6 +479,19 @@ export function AppStoreProvider({
   const recordSentMessage = useCallback(
     (result: SendMessageResult) => {
       appendMessage(result.user_message);
+      if (result.task?.id) {
+        const next: RouteState = {
+          ...routeRef.current,
+          conversationId: result.user_message.conversation_id,
+          taskId: result.task.id,
+        };
+        const hash = routeToHash(next);
+        routeRef.current = next;
+        selectedTaskIdRef.current = result.task.id;
+        setRoute(next);
+        const url = `${window.location.pathname}${window.location.search}${hash}`;
+        window.history.replaceState(null, "", url);
+      }
     },
     [appendMessage],
   );
@@ -503,6 +516,37 @@ export function AppStoreProvider({
           pendingRefreshRef.current.messages = true;
         }
       }
+      // For live progress of the currently inspected task, append an optimistic
+      // event immediately so retries/network/script updates appear without
+      // waiting for the throttled round-trip to SQLite.
+      if (
+        (type === "task.progress" ||
+          type === "task.retrying" ||
+          type === "task.repairing" ||
+          type === "task.continuing" ||
+          type === "task.finalizing") &&
+        event.task_id &&
+        event.task_id === selectedTaskIdRef.current
+      ) {
+        setTaskDetail((prev) => {
+          if (!prev || prev.task.id !== event.task_id) return prev;
+          const existing = prev.events ?? [];
+          if (existing.some((item) => item.id === event.id)) return prev;
+          return {
+            ...prev,
+            events: [
+              ...existing,
+              {
+                id: event.id,
+                task_id: event.task_id,
+                type,
+                payload: (event.payload ?? {}) as Record<string, unknown>,
+                created_at: event.timestamp || Date.now(),
+              },
+            ],
+          };
+        });
+      }
       if (refreshTimerRef.current != null) return;
       refreshTimerRef.current = window.setTimeout(() => {
         refreshTimerRef.current = null;
@@ -513,7 +557,7 @@ export function AppStoreProvider({
         if (pendingMessages && active) void refreshFnsRef.current?.messages(active, true);
         const selected = selectedTaskIdRef.current;
         if (selected) void refreshFnsRef.current?.task(selected, true);
-      }, 300);
+      }, 200);
     });
     return () => {
       off();

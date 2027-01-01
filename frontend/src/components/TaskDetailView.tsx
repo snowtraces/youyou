@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ComponentType } from "react";
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -6,10 +6,18 @@ import {
   Clock,
   ExternalLink,
   File as FileIcon,
+  FileArchive,
+  FileAudio,
+  FileCode2,
+  FileImage,
+  FileSpreadsheet,
+  FileText,
+  FileVideo,
   FolderOpen,
   ListChecks,
   Pause,
   Play,
+  Presentation,
   RefreshCw,
   XCircle,
 } from "lucide-react";
@@ -168,7 +176,10 @@ export function TaskDetailView({
     ...approvals.map((item) => Number(item.risk_level) || 0),
   );
   const processed = steps.filter((step) => step.status === "COMPLETED" || step.status === "SKIPPED").length;
-  const percent =
+  const statusMeta = taskStatusMeta(task.status);
+  const StatusIcon = statusMeta.icon;
+  const terminal = TERMINAL_TASK_STATUSES.has(task.status);
+  const rawPercent =
     task.status === "COMPLETED"
       ? 100
       : steps.length > 0
@@ -176,9 +187,8 @@ export function TaskDetailView({
         : task.status === "FAILED" || task.status === "CANCELLED"
           ? 100
           : 0;
-  const statusMeta = taskStatusMeta(task.status);
-  const StatusIcon = statusMeta.icon;
-  const terminal = TERMINAL_TASK_STATUSES.has(task.status);
+  // Never display 100% while the task is still active (e.g. planning follow-up steps or finalizing).
+  const percent = !terminal && rawPercent >= 100 ? 95 : rawPercent;
   const canCancel = !terminal;
   const canPause = task.status === "RUNNING" || task.status === "RETRYING";
   const canResume = task.status === "PAUSED" || task.status === "WAITING_INPUT";
@@ -196,6 +206,7 @@ export function TaskDetailView({
     ? Math.max(1, Math.round(((task.completed_at ?? Date.now()) - task.started_at) / 1000))
     : 0;
   const errorText = task.error_message || task.result?.error;
+  const liveActivity = latestLiveActivity(events);
   const generatedFiles = detail.generated_files ?? Array.from(
     new Set(executions.map(executionWrittenPath).filter((path): path is string => Boolean(path))),
   );
@@ -321,6 +332,13 @@ export function TaskDetailView({
       <div className="task-detail task-detail--inspector">
         {header}
 
+        <GeneratedFilesSection
+          taskId={task.id}
+          files={generatedFiles}
+          fileAction={fileAction}
+          onOpen={(path, reveal) => void openGeneratedFile(path, reveal)}
+        />
+
         <section className="task-inspector-summary" aria-label="任务执行概览">
           <div className="task-inspector-progress">
             <div className="task-progress__label">
@@ -356,6 +374,16 @@ export function TaskDetailView({
                     (event) =>
                       event.type === "task.step.failed" &&
                       event.payload?.step_id === step.id,
+                  );
+                  const stepLiveEvents = stepActivityEvents(events, step.id);
+                  const stepLatest = stepLiveEvents[stepLiveEvents.length - 1];
+                  const showStepLatest =
+                    Boolean(stepLatest) &&
+                    !terminal &&
+                    (step.status === "RUNNING" || step.status === "RETRYING" || isCurrent);
+                  const attemptCount = Math.max(
+                    step.attempt || 0,
+                    isCurrent && currentExecution ? currentExecution.attempt || 0 : 0,
                   );
                   return (
                     <li
@@ -394,25 +422,41 @@ export function TaskDetailView({
                             ) : (
                               <span className={cx("inspector-step__state", `tone-${meta.tone}`)}>{meta.label}</span>
                             )}
-                            {isCurrent && currentExecution && currentExecution.attempt > 1 && (
-                              <span>第 {currentExecution.attempt} 次尝试</span>
+                            {attemptCount > 1 && (
+                              <span>第 {attemptCount} 次尝试</span>
                             )}
                           </span>
+                          {showStepLatest && stepLatest && (
+                            <span className="inspector-step__live" title={stepLatest.detail || stepLatest.message}>
+                              {stepLatest.message}
+                            </span>
+                          )}
                         </span>
                         <ChevronDown size={13} className="inspector-step__chevron" aria-hidden="true" />
                       </button>
                       <div id={detailId} className="inspector-step__details" hidden={!expanded}>
-                        <StepDetailContent step={step} failures={stepFailures} />
+                        <StepDetailContent step={step} failures={stepFailures} activities={stepLiveEvents} />
                       </div>
                     </li>
                   );
                 })}
               </ol>
+              {!terminal && liveActivity && !liveActivity.stepId && (
+                <div className="inspector-live-stage" role="status" aria-live="polite">
+                  <RefreshCw size={12} className="spin" aria-hidden="true" />
+                  <span title={liveActivity.detail || liveActivity.message}>{liveActivity.message}</span>
+                </div>
+              )}
             </div>
           ) : (
             <div className="task-inspector-current">
-              <span className="detail-label">当前步骤</span>
-              <strong>{currentStepTitle}</strong>
+              <span className="detail-label">当前阶段</span>
+              <strong>{liveActivity?.message || currentStepTitle}</strong>
+              {liveActivity?.detail && (
+                <span className="task-inspector-current__detail" title={liveActivity.detail}>
+                  {liveActivity.detail}
+                </span>
+              )}
             </div>
           )}
 
@@ -424,13 +468,6 @@ export function TaskDetailView({
             <div className="task-actions">{actionButtons}</div>
           )}
         </section>
-
-        <GeneratedFilesSection
-          taskId={task.id}
-          files={generatedFiles}
-          fileAction={fileAction}
-          onOpen={(path, reveal) => void openGeneratedFile(path, reveal)}
-        />
 
         {pendingApprovals.length > 0 && (
           <section className="task-section task-section--approval" aria-labelledby={`approval-title-${task.id}`}>
@@ -570,6 +607,7 @@ export function TaskDetailView({
                   event.type === "task.step.failed" &&
                   event.payload?.step_id === step.id,
               );
+              const stepLiveEvents = stepActivityEvents(events, step.id);
               return (
                 <li
                   key={step.id}
@@ -600,7 +638,7 @@ export function TaskDetailView({
                       <ChevronDown size={14} className="step-summary__chevron" aria-hidden="true" />
                     </summary>
                     <div className="task-flow__details">
-                      <StepDetailContent step={step} failures={stepFailures} />
+                      <StepDetailContent step={step} failures={stepFailures} activities={stepLiveEvents} />
                     </div>
                   </details>
                 </li>
@@ -663,9 +701,12 @@ function GeneratedFilesSection({
         <span className="section-count">{files.length} 个</span>
       </div>
       <ul className="output-list">
-        {files.map((path) => (
+        {files.map((path) => {
+          const fileIcon = generatedFileIconMeta(path);
+          const TypeIcon = fileIcon.icon;
+          return (
           <li key={path} className="generated-file">
-            <FileIcon size={15} aria-hidden="true" />
+            <TypeIcon size={15} className={cx("generated-file__icon", fileIcon.className)} />
             <div className="generated-file__name" title={path}>
               <strong>{fileName(path)}</strong>
               <code>{path}</code>
@@ -695,15 +736,25 @@ function GeneratedFilesSection({
               />
             </div>
           </li>
-        ))}
+          );
+        })}
       </ul>
     </section>
   );
 }
 
-function StepDetailContent({ step, failures }: { step: TaskStep; failures: TaskEvent[] }) {
+function StepDetailContent({
+  step,
+  failures,
+  activities = [],
+}: {
+  step: TaskStep;
+  failures: TaskEvent[];
+  activities?: LiveActivity[];
+}) {
   const lastFailure = failures[failures.length - 1];
   const failureText = step.error_message || eventErrorMessage(lastFailure);
+  const recentActivities = activities.slice(-8);
   return (
     <>
       <div className="step-meta">
@@ -717,6 +768,22 @@ function StepDetailContent({ step, failures }: { step: TaskStep; failures: TaskE
           </span>
         )}
       </div>
+      {recentActivities.length > 0 && (
+        <div className="step-live-log" aria-label="执行动态">
+          <strong>执行动态</strong>
+          <ul>
+            {recentActivities.map((item) => (
+              <li key={item.id}>
+                <span className="step-live-log__time">{formatFullTime(item.timestamp)}</span>
+                <span className="step-live-log__msg" title={item.detail || item.message}>
+                  {item.message}
+                  {item.detail && <small>{item.detail}</small>}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {(failureText || failures.length > 0) && (
         <div className="step-failure-path" role="note">
           <strong>失败路径</strong>
@@ -784,9 +851,151 @@ function executionWrittenPath(execution: ToolExecution): string | null {
   return typeof inputPath === "string" && inputPath.trim() ? inputPath.trim() : null;
 }
 
+function HtmlFileIcon({ size = 15, className }: { size?: number | string; className?: string }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      className={className}
+      aria-hidden="true"
+    >
+      <rect x="1.75" y="2.25" width="12.5" height="11.5" rx="2.5" stroke="currentColor" strokeWidth="1.4" />
+      <path d="M1.75 5.75H14.25" stroke="currentColor" strokeWidth="1.2" opacity="0.65" />
+      <path d="M6.4 8.2L4.9 9.7L6.4 11.2" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M9.6 8.2L11.1 9.7L9.6 11.2" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function generatedFileIconMeta(path: string): { icon: ComponentType<{ size?: number | string; className?: string }>; className: string } {
+  const dot = path.lastIndexOf(".");
+  const ext = dot >= 0 ? path.slice(dot).toLowerCase() : "";
+  switch (ext) {
+    case ".html":
+    case ".htm":
+      return { icon: HtmlFileIcon, className: "is-html" };
+    case ".svg":
+    case ".png":
+    case ".jpg":
+    case ".jpeg":
+    case ".gif":
+    case ".webp":
+      return { icon: FileImage, className: "is-image" };
+    case ".pdf":
+    case ".doc":
+    case ".docx":
+    case ".md":
+    case ".txt":
+      return { icon: FileText, className: "is-doc" };
+    case ".xls":
+    case ".xlsx":
+    case ".csv":
+      return { icon: FileSpreadsheet, className: "is-sheet" };
+    case ".ppt":
+    case ".pptx":
+      return { icon: Presentation, className: "is-slide" };
+    case ".zip":
+    case ".rar":
+    case ".7z":
+    case ".tar":
+    case ".gz":
+      return { icon: FileArchive, className: "is-archive" };
+    case ".mp4":
+    case ".mov":
+    case ".webm":
+      return { icon: FileVideo, className: "is-video" };
+    case ".mp3":
+    case ".wav":
+    case ".ogg":
+    case ".flac":
+      return { icon: FileAudio, className: "is-audio" };
+    case ".json":
+    case ".js":
+    case ".ts":
+    case ".tsx":
+    case ".py":
+    case ".go":
+    case ".css":
+    case ".xml":
+    case ".yaml":
+    case ".yml":
+      return { icon: FileCode2, className: "is-code" };
+    default:
+      return { icon: FileIcon, className: "is-default" };
+  }
+}
+
 function fileName(path: string): string {
   const parts = path.split(/[\\/]/);
   return parts[parts.length - 1] || path;
+}
+
+interface LiveActivity {
+  id: string;
+  stepId?: string;
+  message: string;
+  detail?: string;
+  timestamp: number;
+}
+
+const LIVE_EVENT_TYPES = new Set([
+  "task.progress",
+  "task.retrying",
+  "task.repairing",
+  "task.repaired",
+  "task.continuing",
+  "task.continued",
+  "task.finalizing",
+]);
+
+function eventToActivity(event: TaskEvent): LiveActivity | null {
+  if (!LIVE_EVENT_TYPES.has(event.type)) return null;
+  const payload = event.payload ?? {};
+  const stepId = typeof payload.step_id === "string" && payload.step_id.trim() ? payload.step_id : undefined;
+  const detail =
+    typeof payload.detail === "string" && payload.detail.trim()
+      ? payload.detail.trim()
+      : typeof payload.error === "string" && payload.error.trim()
+        ? payload.error.trim()
+        : undefined;
+  let message = typeof payload.message === "string" ? payload.message.trim() : "";
+  if (!message) {
+    if (event.type === "task.retrying") {
+      const nextAttempt = typeof payload.next_attempt === "number" ? payload.next_attempt : undefined;
+      message = nextAttempt ? `步骤失败，正在进行第 ${nextAttempt} 次重试` : "正在重试";
+    } else if (event.type === "task.repairing") {
+      message = "正在分析失败原因并修复执行计划";
+    } else if (event.type === "task.repaired") {
+      message = "执行计划已修复，准备继续执行";
+    } else if (event.type === "task.continuing") {
+      message = "正在根据结果规划下一步";
+    } else if (event.type === "task.continued") {
+      message = "已追加后续执行步骤";
+    } else if (event.type === "task.finalizing") {
+      message = "正在汇总执行结果并生成最终回复";
+    }
+  }
+  if (!message) return null;
+  return { id: event.id, stepId, message, detail, timestamp: event.created_at };
+}
+
+function stepActivityEvents(events: TaskEvent[], stepId: string): LiveActivity[] {
+  const list: LiveActivity[] = [];
+  for (const event of events) {
+    const item = eventToActivity(event);
+    if (item && item.stepId === stepId) list.push(item);
+  }
+  return list;
+}
+
+function latestLiveActivity(events: TaskEvent[]): LiveActivity | null {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const item = eventToActivity(events[i]);
+    if (item) return item;
+  }
+  return null;
 }
 
 function taskEventLabel(type: string): string {
@@ -795,6 +1004,10 @@ function taskEventLabel(type: string): string {
     "task.started": "任务开始规划",
     "task.planned": "执行计划已生成",
     "task.running": "任务开始执行",
+    "task.progress": "执行动态",
+    "task.continuing": "正在规划下一步",
+    "task.continued": "已追加后续步骤",
+    "task.finalizing": "正在生成最终回复",
     "task.step.started": "步骤开始",
     "task.step.completed": "步骤完成",
     "task.step.failed": "步骤失败",
