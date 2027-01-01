@@ -867,3 +867,57 @@ func seedWaitingApprovalTask(t *testing.T, store *storage.Store, tl tool.Tool, a
 		t.Fatal(err)
 	}
 }
+
+func TestNotifyTerminalReceivesTerminalTaskSnapshot(t *testing.T) {
+	h := newHarness(t, true)
+	var mu sync.Mutex
+	seen := map[string]types.TaskStatus{}
+	h.engine.SetNotifier(func(task *types.Task, result *types.TaskResult) {
+		mu.Lock()
+		defer mu.Unlock()
+		if task.Status != result.Status {
+			t.Errorf("task.Status = %s, want result.Status %s", task.Status, result.Status)
+		}
+		if task.Result == nil || task.Result.Status != result.Status {
+			t.Errorf("task.Result = %+v, want status %s", task.Result, result.Status)
+		}
+		if task.CompletedAt == 0 {
+			t.Errorf("task.CompletedAt = 0, want non-zero")
+		}
+		seen[task.ID] = task.Status
+	})
+
+	createRunning := func(id string) {
+		t.Helper()
+		now := types.NowMS()
+		if err := h.store.CreateTask(&types.Task{
+			ID: id, Title: id, Description: id, Status: types.TaskRunning,
+			Source: "chat", TaskType: "chat", CreatedAt: now, UpdatedAt: now, StartedAt: now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	createRunning("task-notify-complete")
+	h.engine.completeTask("task-notify-complete", "done", nil)
+
+	createRunning("task-notify-fail")
+	h.engine.failTask("task-notify-fail", "boom")
+
+	createRunning("task-notify-cancel")
+	if _, err := h.engine.CancelTask("task-notify-cancel"); err != nil {
+		t.Fatal(err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	for id, want := range map[string]types.TaskStatus{
+		"task-notify-complete": types.TaskCompleted,
+		"task-notify-fail":     types.TaskFailed,
+		"task-notify-cancel":   types.TaskCancelled,
+	} {
+		if got := seen[id]; got != want {
+			t.Fatalf("seen[%s] = %s, want %s", id, got, want)
+		}
+	}
+}

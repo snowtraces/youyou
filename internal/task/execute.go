@@ -950,6 +950,12 @@ func (e *Engine) completeTask(taskID, content string, outputs []types.StepOutput
 	if !ok {
 		return
 	}
+	task.Status = types.TaskCompleted
+	task.ErrorMessage = ""
+	task.Result = result
+	task.CurrentStepID = ""
+	task.CompletedAt = now
+	task.UpdatedAt = now
 	_ = e.store.PersistCheckpoint(e.buildCheckpoint(taskID, types.TaskCompleted, ""))
 	e.emitWithSession(taskID, task.ConversationID, "task.completed", map[string]any{
 		"status": types.TaskCompleted, "content_preview": truncateRunes(content, 600), "output_count": len(outputs),
@@ -986,6 +992,11 @@ func (e *Engine) failTask(taskID, errorMessage string, from ...types.TaskStatus)
 	if !ok {
 		return
 	}
+	task.Status = types.TaskFailed
+	task.ErrorMessage = errorMessage
+	task.Result = result
+	task.CompletedAt = now
+	task.UpdatedAt = now
 	for i := range steps {
 		if steps[i].Status == types.StepPending || steps[i].Status == types.StepRetrying {
 			steps[i].Status = types.StepSkipped

@@ -43,6 +43,12 @@ func (e *Engine) CancelTask(taskID string) (*types.Task, error) {
 		}
 		return nil, storage.ErrConflict
 	}
+	task.Status = types.TaskCancelled
+	task.ErrorMessage = ""
+	task.Result = result
+	task.CurrentStepID = ""
+	task.CompletedAt = now
+	task.UpdatedAt = now
 	e.cancelActive(taskID)
 
 	approvals, _ := e.store.ListApprovalsByTask(taskID)
