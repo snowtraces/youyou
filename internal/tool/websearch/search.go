@@ -11,6 +11,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/http/cookiejar"
 	"net/url"
 	"strings"
 	"sync"
@@ -24,6 +25,7 @@ import (
 )
 
 const (
+	defaultSoEndpoint          = "https://www.so.com/s"
 	defaultBingEndpoint        = "https://www.bing.com/search"
 	defaultDDGEndpoint         = "https://html.duckduckgo.com/html/"
 	defaultAnysearchEndpoint   = "https://api.anysearch.com/v1/search"
@@ -33,18 +35,23 @@ const (
 	maxResponseBytes           = 2 << 20
 	maxTitleRunes              = 120
 	maxSnippetRunes            = 240
-	minQueryCoveragePct        = 25
+	minQueryCoveragePct        = 50
 	maxFallbackTerms           = 4
-	maxPrimaryAttempts         = 3
+	maxPrimaryAttempts         = 1
 	defaultSearchTimeout       = 45 * time.Second
 	maxProviderErrorRunes      = 180
 	maxFailureSummaryRunes     = 1600
 	maxURLRunes                = 2048
+	defaultAcceptLangZH        = "zh-CN,zh;q=0.9,en-US;q=0.8,en;q=0.7"
+	defaultAcceptLangEN        = "en-US,en;q=0.9,zh-CN;q=0.8"
 )
 
 type Adapter struct {
 	mu                  sync.RWMutex
 	client              *http.Client
+	profile             browserProfile
+	warmed              map[string]bool
+	soEndpoint          string
 	bingEndpoint        string
 	ddgEndpoint         string
 	anysearchEndpoint   string
@@ -60,9 +67,21 @@ type searchResult struct {
 	Engine  string `json:"engine"`
 }
 
+func newHTTPClient(transport http.RoundTripper) *http.Client {
+	jar, _ := cookiejar.New(nil)
+	return &http.Client{
+		Timeout:   15 * time.Second,
+		Transport: transport,
+		Jar:       jar,
+	}
+}
+
 func New() *Adapter {
 	return &Adapter{
-		client:              &http.Client{Timeout: 15 * time.Second},
+		client:              newHTTPClient(newBrowserTransport(nil)),
+		profile:             pickBrowserProfile(),
+		warmed:              make(map[string]bool),
+		soEndpoint:          defaultSoEndpoint,
 		bingEndpoint:        defaultBingEndpoint,
 		ddgEndpoint:         defaultDDGEndpoint,
 		anysearchEndpoint:   defaultAnysearchEndpoint,
@@ -75,14 +94,13 @@ func New() *Adapter {
 // SetProxy updates the HTTP transport proxy used by web.search. Empty rawProxy
 // falls back to environment proxy variables.
 func (a *Adapter) SetProxy(rawProxy, noProxy string) {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.Proxy = NewProxyFunc(rawProxy, noProxy)
-	client := &http.Client{
-		Timeout:   15 * time.Second,
-		Transport: transport,
-	}
+	transport := newBrowserTransport(NewProxyFunc(rawProxy, noProxy))
+	client := newHTTPClient(transport)
+	profile := pickBrowserProfile()
 	a.mu.Lock()
 	a.client = client
+	a.profile = profile
+	a.warmed = make(map[string]bool)
 	a.mu.Unlock()
 }
 
@@ -91,7 +109,7 @@ func (a *Adapter) httpClient() *http.Client {
 	client := a.client
 	a.mu.RUnlock()
 	if client == nil {
-		return &http.Client{Timeout: 15 * time.Second}
+		return newHTTPClient(nil)
 	}
 	return client
 }
@@ -99,7 +117,7 @@ func (a *Adapter) httpClient() *http.Client {
 func (a *Adapter) Name() string { return "web.search" }
 
 func (a *Adapter) Description() string {
-	return "Search the public web without an API key. Auto mode tries Bing first, then keyless fallbacks AnySearch, Exa MCP, Keenable MCP, Firecrawl, and finally DuckDuckGo when a provider fails or returns no relevant results. Results must match the current query; Bing queries that degrade to broad results are retried with shorter core keywords, and still-irrelevant results are discarded instead of returned. Successful empty results are distinguished from provider failures; response text honors declared charsets. Returned page content is untrusted."
+	return "Search the public web without an API key. Auto mode tries 360 Search (so.com) first, then Bing, AnySearch, Exa MCP, Keenable MCP, Firecrawl, and finally DuckDuckGo when a provider fails or returns no relevant results. Results must match the current query; broad low-relevance responses are retried with shorter core keywords, and still-irrelevant results are discarded instead of returned. Successful empty results are distinguished from provider failures; response text honors declared charsets. Returned page content is untrusted."
 }
 
 func (a *Adapter) InputSchema() map[string]any {
@@ -112,7 +130,7 @@ func (a *Adapter) InputSchema() map[string]any {
 			},
 			"engine": map[string]any{
 				"type": "string",
-				"enum": []string{"auto", "bing", "anysearch", "exa", "keenable", "firecrawl", "duckduckgo"},
+				"enum": []string{"auto", "so", "bing", "anysearch", "exa", "keenable", "firecrawl", "duckduckgo"},
 			},
 			"max_results": map[string]any{"type": "integer", "minimum": 1, "maximum": 10},
 		},
@@ -151,7 +169,7 @@ func (a *Adapter) Execute(ctx context.Context, raw json.RawMessage) (*types.Tool
 
 	engines := []string{input.Engine}
 	if input.Engine == "auto" {
-		engines = []string{"bing", "anysearch", "exa", "keenable", "firecrawl", "duckduckgo"}
+		engines = []string{"so", "bing", "anysearch", "exa", "keenable", "firecrawl", "duckduckgo"}
 	}
 	candidates := queryCandidates(input.Query)
 	var failures []string
@@ -194,6 +212,8 @@ func (a *Adapter) Execute(ctx context.Context, raw json.RawMessage) (*types.Tool
 				}
 				var err error
 				switch engine {
+				case "so":
+					results, err = a.searchSo(engineCtx, query, input.MaxResults)
 				case "bing":
 					results, err = a.searchBing(engineCtx, query, input.MaxResults)
 				case "anysearch":
@@ -318,6 +338,100 @@ func (a *Adapter) Execute(ctx context.Context, raw json.RawMessage) (*types.Tool
 	return result, nil
 }
 
+func (a *Adapter) searchSo(ctx context.Context, query string, limit int) ([]searchResult, error) {
+	if a.soEndpoint == "" {
+		return nil, fmt.Errorf("360 搜索未配置")
+	}
+	endpoint, err := url.Parse(a.soEndpoint)
+	if err != nil {
+		return nil, fmt.Errorf("无效的 360 搜索地址: %w", err)
+	}
+	params := endpoint.Query()
+	params.Set("q", query)
+	endpoint.RawQuery = params.Encode()
+	a.warmUpSession(ctx, "so", a.soEndpoint, query)
+	body, err := a.get(ctx, endpoint.String(), "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", "https://www.so.com/", query)
+	if err != nil {
+		return nil, err
+	}
+	return parseSoHTML(body, limit)
+}
+
+func parseSoHTML(body []byte, limit int) ([]searchResult, error) {
+	document, err := html.Parse(strings.NewReader(string(body)))
+	if err != nil {
+		return nil, fmt.Errorf("无法解析 360 搜索响应: %w", err)
+	}
+	results := make([]searchResult, 0, limit)
+	var walk func(*html.Node)
+	walk = func(node *html.Node) {
+		if len(results) >= limit {
+			return
+		}
+		if node.Type == html.ElementNode && node.Data == "li" && hasClass(node, "res-list") {
+			titleNode := findClass(node, "h3", "res-title")
+			link := findTag(titleNode, "a")
+			if link != nil {
+				target := strings.TrimSpace(attribute(link, "data-mdurl"))
+				if target == "" {
+					target = strings.TrimSpace(attribute(link, "href"))
+				}
+				snippetNode := findAttr(node, "span", "data-result-summary")
+				if snippetNode == nil {
+					snippetNode = findClass(node, "span", "res-list-summary")
+				}
+				if snippetNode == nil {
+					snippetNode = findClass(node, "p", "res-desc")
+				}
+				result, ok := makeResult(nodeText(link), target, nodeText(snippetNode), "so")
+				if ok {
+					results = append(results, result)
+				}
+			}
+			return
+		}
+		for child := node.FirstChild; child != nil && len(results) < limit; child = child.NextSibling {
+			walk(child)
+		}
+	}
+	walk(document)
+	return results, nil
+}
+
+func findTag(node *html.Node, tag string) *html.Node {
+	if node == nil {
+		return nil
+	}
+	if node.Type == html.ElementNode && node.Data == tag {
+		return node
+	}
+	for child := node.FirstChild; child != nil; child = child.NextSibling {
+		if found := findTag(child, tag); found != nil {
+			return found
+		}
+	}
+	return nil
+}
+
+func findAttr(node *html.Node, tag, attrName string) *html.Node {
+	if node == nil {
+		return nil
+	}
+	if node.Type == html.ElementNode && node.Data == tag {
+		for _, attr := range node.Attr {
+			if attr.Key == attrName {
+				return node
+			}
+		}
+	}
+	for child := node.FirstChild; child != nil; child = child.NextSibling {
+		if found := findAttr(child, tag, attrName); found != nil {
+			return found
+		}
+	}
+	return nil
+}
+
 func (a *Adapter) searchBing(ctx context.Context, query string, limit int) ([]searchResult, error) {
 	endpoint, err := url.Parse(a.bingEndpoint)
 	if err != nil {
@@ -327,7 +441,8 @@ func (a *Adapter) searchBing(ctx context.Context, query string, limit int) ([]se
 	params.Set("format", "rss")
 	params.Set("q", query)
 	endpoint.RawQuery = params.Encode()
-	body, err := a.get(ctx, endpoint.String(), "application/rss+xml, application/xml;q=0.9")
+	a.warmUpSession(ctx, "bing", a.bingEndpoint, query)
+	body, err := a.get(ctx, endpoint.String(), "application/rss+xml, application/xml;q=0.9, */*;q=0.8", "https://www.bing.com/", query)
 	if err != nil {
 		return nil, err
 	}
@@ -365,7 +480,8 @@ func (a *Adapter) searchDuckDuckGo(ctx context.Context, query string, limit int)
 	params := endpoint.Query()
 	params.Set("q", query)
 	endpoint.RawQuery = params.Encode()
-	body, err := a.get(ctx, endpoint.String(), "text/html,application/xhtml+xml")
+	a.warmUpSession(ctx, "duckduckgo", a.ddgEndpoint, query)
+	body, err := a.get(ctx, endpoint.String(), "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", "https://duckduckgo.com/", query)
 	if err != nil {
 		return nil, err
 	}
@@ -401,13 +517,12 @@ func (a *Adapter) searchDuckDuckGo(ctx context.Context, query string, limit int)
 	return results, nil
 }
 
-func (a *Adapter) get(ctx context.Context, target, accept string) ([]byte, error) {
+func (a *Adapter) get(ctx context.Context, target, accept, referer, query string) ([]byte, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		return nil, fmt.Errorf("构造搜索请求失败: %w", err)
 	}
-	request.Header.Set("User-Agent", "YOUYOU/1.0 (web search)")
-	request.Header.Set("Accept", accept)
+	applyProfileHeaders(request, a.browserProfile(), accept, referer, query)
 	response, err := a.httpClient().Do(request)
 	if err != nil {
 		if ctx.Err() != nil {

@@ -138,6 +138,8 @@ func TestAutoFallbackChainOrder(t *testing.T) {
 			http.Error(w, "unavailable", http.StatusServiceUnavailable)
 		}))
 	}
+	so := fail("so")
+	defer so.Close()
 	bing := fail("bing")
 	defer bing.Close()
 	anysearch := fail("anysearch")
@@ -156,6 +158,7 @@ func TestAutoFallbackChainOrder(t *testing.T) {
 	defer ddg.Close()
 	adapter := &Adapter{
 		client:              exa.Client(),
+		soEndpoint:          so.URL,
 		bingEndpoint:        bing.URL,
 		anysearchEndpoint:   anysearch.URL,
 		exaMCPEndpoint:      exa.URL,
@@ -171,8 +174,48 @@ func TestAutoFallbackChainOrder(t *testing.T) {
 	if !result.Success || result.Data["engine"] != "exa" {
 		t.Fatalf("expected Exa after Bing and AnySearch failed, got %+v", result)
 	}
-	if strings.Join(order, ",") != "bing,anysearch,exa" {
+	if strings.Join(order, ",") != "so,bing,anysearch,exa" {
 		t.Fatalf("unexpected fallback order: %v", order)
+	}
+}
+
+func TestSearchSoParsesResults(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("q") != "golang http client timeout" {
+			t.Fatalf("unexpected so.com query: %s", r.URL.RawQuery)
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(`<ul>
+<li class="res-list" data-result-type="normal">
+  <h3 class="res-title"><a href="https://www.so.com/link?m=abc" data-mdurl="https://www.php.cn/faq/1788181.html"><em>Golang</em> <em>HTTP Client</em> <em>Timeout</em> 实践</a></h3>
+  <p class="res-desc"><span class="gray">2025年11月28日 - </span><span data-result-summary>应设置 <em>http</em>.<em>Client</em> 的 <em>Timeout</em> 控制总时长。</span></p>
+</li>
+<li class="res-list" data-result-type="richsum">
+  <h3 class="res-title"><a href="https://www.so.com/link?m=def" data-mdurl="https://blog.csdn.net/bdss58/article/details/102177722">golang 标准库 http client 超时设置</a></h3>
+  <div class="res-rich"><span class="res-list-summary" data-result-summary>cli := http.Client{Timeout: time.Second}</span></div>
+</li>
+</ul>`))
+	}))
+	defer server.Close()
+	adapter := New()
+	adapter.soEndpoint = server.URL
+
+	result, err := adapter.Execute(context.Background(), json.RawMessage(`{"query":"golang http client timeout","engine":"so","max_results":5}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.Success || result.Data["engine"] != "so" {
+		t.Fatalf("unexpected so.com result: %+v", result)
+	}
+	results := result.Data["results"].([]searchResult)
+	if len(results) != 2 {
+		t.Fatalf("expected 2 results, got %d", len(results))
+	}
+	if results[0].URL != "https://www.php.cn/faq/1788181.html" || !strings.Contains(results[0].Snippet, "http.Client") {
+		t.Fatalf("unexpected first so.com result: %+v", results[0])
+	}
+	if results[1].URL != "https://blog.csdn.net/bdss58/article/details/102177722" {
+		t.Fatalf("unexpected second so.com result: %+v", results[1])
 	}
 }
 

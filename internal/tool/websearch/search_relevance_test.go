@@ -37,8 +37,8 @@ func TestSearchRetriesBingWithShortQueryWhenResultsAreIrrelevant(t *testing.T) {
 	if !result.Success {
 		t.Fatalf("expected relevant fallback results, got %+v", result)
 	}
-	if len(seen) != 4 || seen[0] != original || seen[1] != original || seen[2] != original || seen[3] != simplified {
-		t.Fatalf("expected original query retries then simplified Bing query, got %q", seen)
+	if len(seen) != 2 || seen[0] != original || seen[1] != simplified {
+		t.Fatalf("expected original query once then simplified Bing query, got %q", seen)
 	}
 	for _, want := range []string{"2026年河南高考录取分数线一览表", "查询：" + simplified, "已自动简化检索词"} {
 		if !strings.Contains(result.Output, want) {
@@ -53,16 +53,15 @@ func TestSearchRetriesBingWithShortQueryWhenResultsAreIrrelevant(t *testing.T) {
 	}
 }
 
-func TestSearchRetriesSameQueryBeforeSimplifying(t *testing.T) {
-	const query = "2026年河南高考分数线 各批次录取控制分数线"
-	calls := 0
+func TestSearchSimplifiesBingImmediatelyWithoutSameQueryRetries(t *testing.T) {
+	const original = "2026年河南高考分数线 各批次录取控制分数线"
+	const simplified = "2026年河南高考分数线"
+	var seen []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("q") != query {
-			t.Errorf("unexpected fallback query: %q", r.URL.Query().Get("q"))
-		}
-		calls++
+		query := r.URL.Query().Get("q")
+		seen = append(seen, query)
 		w.Header().Set("Content-Type", "application/rss+xml; charset=utf-8")
-		if calls == 1 {
+		if query == original {
 			_, _ = w.Write([]byte(`<rss><channel><item><title>2026年大事、要事、重要节日一览表</title><link>https://example.com/calendar</link><description>2026年日历与节假日安排</description></item></channel></rss>`))
 			return
 		}
@@ -71,18 +70,18 @@ func TestSearchRetriesSameQueryBeforeSimplifying(t *testing.T) {
 	defer server.Close()
 	adapter := &Adapter{client: server.Client(), bingEndpoint: server.URL, ddgEndpoint: server.URL}
 
-	result, err := adapter.Execute(context.Background(), json.RawMessage(`{"query":"`+query+`","engine":"bing","max_results":10}`))
+	result, err := adapter.Execute(context.Background(), json.RawMessage(`{"query":"`+original+`","engine":"bing","max_results":10}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !result.Success || calls != 2 {
-		t.Fatalf("expected the second attempt of the same query to succeed, got calls=%d result=%+v", calls, result)
+	if !result.Success || len(seen) != 2 || seen[0] != original || seen[1] != simplified {
+		t.Fatalf("expected immediate simplification after 1 rejected attempt, got seen=%q result=%+v", seen, result)
 	}
-	if result.Data["query"] != query || result.Data["query_simplified"] != nil {
-		t.Fatalf("successful same-query retry should not be marked simplified: %+v", result.Data)
+	if result.Data["query"] != simplified || result.Data["query_simplified"] != true {
+		t.Fatalf("expected simplified query metadata: %+v", result.Data)
 	}
-	if strings.Contains(result.Output, "已自动简化检索词") || strings.Contains(result.Output, "2026年大事") {
-		t.Fatalf("unexpected retry output: %s", result.Output)
+	if !strings.Contains(result.Output, "已自动简化检索词") || strings.Contains(result.Output, "2026年大事") {
+		t.Fatalf("unexpected simplified output: %s", result.Output)
 	}
 }
 
@@ -419,6 +418,24 @@ func TestResultsMatchQueryUsesDistinctiveTokens(t *testing.T) {
 	if !resultsMatchQuery("猫", []searchResult{{Title: "猫粮选购指南"}}) {
 		t.Fatal("a matching single-character query should pass")
 	}
+	if resultsMatchQuery("golang http client timeout", []searchResult{
+		{Title: "The Go Programming Language", Snippet: "Golang official website"},
+		{Title: "Go 语言教程 | 菜鸟教程", Snippet: "Golang 简介"},
+	}) {
+		t.Fatal("prefix-only golang results must not pass a multi-term query")
+	}
+	if resultsMatchQuery("golang http client timeout", []searchResult{
+		{Title: "The Go Programming Language", Snippet: "Golang official website"},
+		{Title: "Linux timeout command", Snippet: "timeout usage"},
+	}) {
+		t.Fatal("scattered matches across unrelated results must not pass")
+	}
+	if !resultsMatchQuery("golang http client timeout", []searchResult{
+		{Title: "Setting golang http client timeout", Snippet: "Use http.Client Timeout in Go"},
+	}) {
+		t.Fatal("single result covering query terms should pass")
+	}
+
 	if resultsMatchQuery("2026", []searchResult{{Title: "163 邮箱"}}) {
 		t.Fatal("numeric-only queries still require the number to appear")
 	}
@@ -429,7 +446,7 @@ func TestResultsMatchQueryUsesDistinctiveTokens(t *testing.T) {
 
 func TestEngineBudgetsFitWithinSearchTimeout(t *testing.T) {
 	total := time.Duration(0)
-	for _, engine := range []string{"bing", "anysearch", "exa", "keenable", "firecrawl", "duckduckgo"} {
+	for _, engine := range []string{"so", "bing", "anysearch", "exa", "keenable", "firecrawl", "duckduckgo"} {
 		budget := engineBudget(engine)
 		if budget <= 0 {
 			t.Fatalf("engine %s has no budget", engine)
@@ -438,5 +455,89 @@ func TestEngineBudgetsFitWithinSearchTimeout(t *testing.T) {
 	}
 	if total > defaultSearchTimeout || (&Adapter{}).Timeout() != defaultSearchTimeout {
 		t.Fatalf("engine budgets total %s, search timeout %s", total, defaultSearchTimeout)
+	}
+}
+
+func TestSearchSendsBrowserHeadersAndKeepsSessionCookies(t *testing.T) {
+	var seenCookies []*http.Cookie
+	call := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		call++
+		if ua := r.Header.Get("User-Agent"); !strings.Contains(ua, "Chrome/") || strings.Contains(ua, "YOUYOU") {
+			t.Errorf("expected realistic browser User-Agent, got %q", ua)
+		}
+		if r.Header.Get("Sec-CH-UA") == "" || r.Header.Get("Sec-Fetch-Mode") != "navigate" {
+			t.Errorf("missing browser Sec-* headers: %+v", r.Header)
+		}
+		if r.Header.Get("Referer") != "https://www.bing.com/" {
+			t.Errorf("unexpected Referer: %q", r.Header.Get("Referer"))
+		}
+		if call == 1 {
+			if lang := r.Header.Get("Accept-Language"); !strings.HasPrefix(lang, "en-US") {
+				t.Errorf("expected English Accept-Language for Latin query, got %q", lang)
+			}
+			http.SetCookie(w, &http.Cookie{Name: "MUID", Value: "test-muid", Path: "/"})
+		} else {
+			if lang := r.Header.Get("Accept-Language"); !strings.HasPrefix(lang, "zh-CN") {
+				t.Errorf("expected Chinese Accept-Language for CJK query, got %q", lang)
+			}
+			seenCookies = r.Cookies()
+		}
+		w.Header().Set("Content-Type", "application/rss+xml; charset=utf-8")
+		_, _ = w.Write([]byte(`<rss><channel/></rss>`))
+	}))
+	defer server.Close()
+	adapter := New()
+	adapter.bingEndpoint = server.URL
+
+	if _, err := adapter.Execute(context.Background(), json.RawMessage(`{"query":"golang","engine":"bing"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := adapter.Execute(context.Background(), json.RawMessage(`{"query":"中文测试","engine":"bing"}`)); err != nil {
+		t.Fatal(err)
+	}
+	foundMUID := false
+	for _, cookie := range seenCookies {
+		if cookie.Name == "MUID" && cookie.Value == "test-muid" {
+			foundMUID = true
+			break
+		}
+	}
+	if !foundMUID {
+		t.Fatalf("expected CookieJar to retain MUID cookie across requests, got %+v", seenCookies)
+	}
+}
+
+func TestBrowserProfilesAreMutuallyConsistent(t *testing.T) {
+	for _, profile := range browserProfiles {
+		if strings.Contains(profile.userAgent, "Windows") && profile.platform != `"Windows"` {
+			t.Fatalf("Windows UA mismatched platform %s", profile.platform)
+		}
+		if strings.Contains(profile.userAgent, "Macintosh") && profile.platform != `"macOS"` {
+			t.Fatalf("macOS UA mismatched platform %s", profile.platform)
+		}
+		if strings.Contains(profile.userAgent, "Edg/") && !strings.Contains(profile.secCHUA, "Microsoft Edge") {
+			t.Fatalf("Edge UA mismatched Sec-CH-UA %s", profile.secCHUA)
+		}
+	}
+}
+
+func TestSetProxyResetsSessionWarmupState(t *testing.T) {
+	adapter := New()
+	adapter.mu.Lock()
+	adapter.warmed["bing"] = true
+	adapter.mu.Unlock()
+	oldClient := adapter.httpClient()
+
+	adapter.SetProxy("", "")
+	newClient := adapter.httpClient()
+	if oldClient == newClient {
+		t.Fatal("expected SetProxy to create a fresh http.Client and CookieJar")
+	}
+	adapter.mu.RLock()
+	warmed := adapter.warmed["bing"]
+	adapter.mu.RUnlock()
+	if warmed {
+		t.Fatal("expected SetProxy to reset session warm-up state")
 	}
 }

@@ -186,7 +186,7 @@ asr_timeout_seconds, workspace_root（只读，启动时确定）, theme`。
 | `memory.list` | L0 | 只读查询持久化记忆事实；支持 `query, memory_type, scope_id, status, since_hours, limit`，用于每日简报等场景 |
 | `memory.read` | L0 | 只读下钻分层记忆节点；输入 `node_id`（来自注入的画像/主题块），作用域限定为用户级 + 当前项目，返回节点摘要与 active 事实（主题卡最多 8 条 / ≤1200 字符）或主题索引（画像卡）；不能写记忆 |
 | `task.list` | L0 | 只读查询任务；支持 `unfinished_only（默认 true）, since_hours, limit`，返回状态/错误/结果预览 |
-| `web.search` | L1 | 无需 API Key 的公开网页搜索。`engine` 支持 `auto/bing/anysearch/exa/keenable/firecrawl/duckduckgo`；`auto` 顺序为 Bing → AnySearch → Exa MCP → Keenable MCP → Firecrawl → DuckDuckGo，并为每个引擎设置独立时间预算。Bing 低相关时原查询最多尝试 3 次（含首次），再使用保留主题与显式约束的简化候选；引擎失败、无结果或仍不匹配则切换下一个引擎。结果标记为不可信数据，不视为已读取正文 |
+| `web.search` | L1 | 无需 API Key 的公开网页搜索。`engine` 支持 `auto/so/bing/anysearch/exa/keenable/firecrawl/duckduckgo`；`auto` 顺序为 360 搜索（`so.com`）→ Bing → AnySearch → Exa MCP → Keenable MCP → Firecrawl → DuckDuckGo，并为每个引擎设置独立时间预算（6/8/7/7/5/5/4 秒）。相关性校验要求至少单条结果命中首词、全部非年份数字词且覆盖率 ≥ 50%；低相关时不再对 Bing 同词重复重试，直接切换保留主题与显式约束的简化候选或下一个引擎。网页 GET 请求内置自洽浏览器档案、会话 `CookieJar` 与首次首页预热。结果标记为不可信数据，不视为已读取正文 |
 
 生产构建内嵌 IANA 时区数据，`Asia/Shanghai`、`UTC` 等名称可直接使用。Agent 不再需要也不应使用
 Windows Task Scheduler 或脚本模拟内置调度。

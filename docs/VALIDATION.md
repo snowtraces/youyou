@@ -49,7 +49,7 @@ Windows 发布物未签名，因此“构建成功”不等于已通过代码签
 - SQLite 迁移、外键/WAL、只追加事件、备份/恢复与完整性检查。
 - 任务状态机、审批、暂停/恢复/取消、幂等重试、崩溃恢复、AI 失败修复与后续计划校验。
 - 路径/工作区隔离、风险策略、Shell 隐藏窗口、FileSystem、Codex/DSH 假 CLI、MCP 假 Server。
-- `web.search` 的 Bing RSS/DDG 解析、AnySearch/Exa/Keenable/Firecrawl 请求解析、回退顺序、
+- `web.search` 的 360 搜索（`so.com`）/Bing RSS/DDG 解析、AnySearch/Exa/Keenable/Firecrawl 请求解析、回退顺序、浏览器会话与 Cookie 保持、
   查询简化边界、显式 `site:` 约束、相关性词边界/版本号、Firecrawl 失败语义与错误长度上限。
 - 模型网关 Chat/Stream/Router、Planner、Chat Runtime、Memory/FTS、Scheduler、通知、语音 WAV/
   预处理/下载校验/命令 Provider、Gateway HTTP/WebSocket、Wails API 与凭据管理。

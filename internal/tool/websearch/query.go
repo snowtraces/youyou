@@ -276,31 +276,27 @@ func resultsMatchQuery(query string, results []searchResult) bool {
 	if len(usable) == 0 {
 		usable = tokens
 	}
-	var haystack strings.Builder
 	for _, result := range results {
-		haystack.WriteString(strings.ToLower(result.Title))
-		haystack.WriteByte(' ')
-		haystack.WriteString(strings.ToLower(result.Snippet))
-		haystack.WriteByte(' ')
-	}
-	text := haystack.String()
-	matched := make([]bool, len(usable))
-	matchedCount := 0
-	for i, token := range usable {
-		matched[i] = tokenAppearsInText(text, token)
-		if matched[i] {
-			matchedCount++
+		text := strings.ToLower(result.Title) + " " + strings.ToLower(result.Snippet)
+		if !tokenAppearsInText(text, usable[0]) {
+			continue
+		}
+		matchedCount := 1
+		digitsOK := true
+		for i := 1; i < len(usable); i++ {
+			found := tokenAppearsInText(text, usable[i])
+			if found {
+				matchedCount++
+			} else if strings.IndexFunc(usable[i], unicode.IsDigit) >= 0 {
+				digitsOK = false
+				break
+			}
+		}
+		if digitsOK && matchedCount*100 >= len(usable)*minQueryCoveragePct {
+			return true
 		}
 	}
-	if !matched[0] {
-		return false
-	}
-	for i, token := range usable {
-		if strings.IndexFunc(token, unicode.IsDigit) >= 0 && !matched[i] {
-			return false
-		}
-	}
-	return matchedCount*100 >= len(usable)*minQueryCoveragePct
+	return false
 }
 
 func isYearToken(token string) bool {
@@ -512,8 +508,10 @@ func querySiteConstraints(query string) []string {
 
 func engineBudget(engine string) time.Duration {
 	switch engine {
+	case "so":
+		return 6 * time.Second
 	case "bing":
-		return 12 * time.Second
+		return 8 * time.Second
 	case "anysearch", "exa":
 		return 7 * time.Second
 	case "keenable", "firecrawl":

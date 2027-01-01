@@ -20,7 +20,7 @@ func (a *Adapter) post(ctx context.Context, target string, payload any, accept s
 	if err != nil {
 		return nil, fmt.Errorf("构造搜索请求失败: %w", err)
 	}
-	request.Header.Set("User-Agent", "YOUYOU/1.0 (web search)")
+	request.Header.Set("User-Agent", a.browserProfile().userAgent)
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Accept", accept)
 	response, err := a.httpClient().Do(request)
