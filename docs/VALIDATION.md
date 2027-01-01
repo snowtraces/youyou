@@ -5,11 +5,11 @@
 
 ## 环境
 
-- 日期：2026-12-31
+- 日期：2027-01-01
 - 系统：Windows 11 x64
 - Go：1.26.4（`windows/amd64`）
-- Node.js / npm：24.22.3 / 11.19.1
-- Wails CLI：v3.1.0
+- Node.js / npm：22.19.0 / 11.12.1
+- Wails CLI：v3.2.0
 
 ## 自动化检查
 
@@ -21,23 +21,23 @@
 | Go 格式检查 | 对跟踪的 `*.go` 运行 `gofmt -l` | 无输出 |
 | 生产依赖审计 | `npm audit --omit=dev --registry=https://registry.npmjs.org` | 0 vulnerabilities |
 | Wails 桌面构建 | `pwsh -ExecutionPolicy Bypass -File .\scripts\build.ps1` | 通过，产出 `bin\YOUYOU.exe` |
-| 0.1.0 发布构建 | `pwsh -ExecutionPolicy Bypass -File .\scripts\build-release.ps1 -Version 0.1.0` | 通过，产出 `dist\youyou-v0.1.0-windows-amd64.exe` |
+| 0.2.0 发布构建 | `pwsh -ExecutionPolicy Bypass -File .\scripts\build-release.ps1 -Version 0.2.0` | 通过，产出 `dist\youyou-v0.2.0-windows-amd64.exe` |
 
 `scripts/test.ps1` 需要已安装的依赖；CI 在 Windows runner 上先执行 `npm ci` 再运行同一脚本。
 本机使用区域镜像时，`npm audit` 的审计端点可能未实现；请用官方 registry 重试后再记录结果。
 
 ### 构建说明
 
-2026-12-31 在本机执行 `scripts/build.ps1` 与 `scripts/build-release.ps1 -Version 0.1.0` 均通过。
+2027-01-01 在本机执行 `scripts/build-release.ps1 -Version 0.2.0` 通过。
 发布脚本先运行完整测试、`go vet` 与 `gofmt` 检查，再由 Wails 生成绑定、前端与 Windows 版本资源，
-得到单个 GUI 子系统可执行文件 `dist\youyou-v0.1.0-windows-amd64.exe`：
+得到单个 GUI 子系统可执行文件 `dist\youyou-v0.2.0-windows-amd64.exe`：
 
-- 大小：`22,233,088 B`（约 `21.20 MiB`）
-- SHA-256：`42C8DE4874889B7A7243B95168A26F8B48F01D42C1FCA5781C30246F3750BB03`
-- CLI `version`：`呦呦 YOUYOU 0.1.0`
-- Windows 文件资源：`FileVersion=0.1.0`、`ProductVersion=0.1.0`
+- 大小：`22,966,784 B`（约 `21.90 MiB`）
+- SHA-256：`BBA3C409EA074DD6C57F5F76BC0356433C447F390E85F6FC317364B0149437E4`
+- CLI `version`：`呦呦 YOUYOU 0.2.0`
+- Windows 文件资源：`FileVersion=0.2.0`、`ProductVersion=0.2.0`
 - PE 子系统：`Subsystem=2`（GUI，Explorer 双击不会先创建控制台窗口）
-- 构建参数包含 `-tags production -trimpath -H windowsgui`，并通过 `-X github.com/snowtraces/youyou/internal/app.Version=0.1.0` 注入版本
+- 构建参数包含 `-tags production -trimpath -H windowsgui`，并通过 `-X github.com/snowtraces/youyou/internal/app.Version=0.2.0` 注入版本
 
 对同一 GUI 子系统产物做管道 CLI 复核：`version` 退出码 0、`help` 退出码 0、未知子命令退出码 2；
 在隔离 `YOUYOU_DATA_DIR` 下运行 `integrity` 与 `backup` 均退出码 0，且生成了可恢复备份。

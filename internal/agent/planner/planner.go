@@ -633,7 +633,7 @@ func (p *Planner) planWithModel(ctx context.Context, req task.PlanRequest, cfg *
 			// Do not append an empty assistant turn; many OpenAI-compatible
 			// endpoints echo another empty completion when given one.
 			messages = append(messages, model.Message{
-				Role: model.RoleUser,
+				Role:    model.RoleUser,
 				Content: "上一次返回内容为空。请直接输出一个合法的 JSON 规划对象（若无需工具，请把回答放在 direct_response 字段中），不要留空或使用 Markdown 代码块。",
 			})
 			continue

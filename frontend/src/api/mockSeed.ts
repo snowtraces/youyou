@@ -1107,7 +1107,7 @@ export function createSeedState(now = Date.now()): MockState {
   };
 
   const health: HealthStatus = {
-    version: "0.1.0",
+    version: "0.2.0",
     status: "running",
     database_path: "C:\\Users\\demo\\AppData\\Roaming\\YOUYOU\\youyou.db",
     data_directory: "C:\\Users\\demo\\AppData\\Roaming\\YOUYOU",

@@ -1,50 +1,55 @@
-# youyou v0.1.0
+# youyou v0.2.0
 
-发布日期：2026-12-31
+发布日期：2027-01-01
 
-呦呦 YOUYOU 首个公开版本。它是一个 Windows 本地优先的个人 AI Agent 工作台：把对话、任务、
-工具调用、审批、记忆和定时执行统一在本地 SQLite 运行时上，并通过单个可执行文件提供桌面、
-无窗口 Agent Gateway 与数据维护模式。
+呦呦 YOUYOU 第二个公开版本。本版本围绕**记忆主动沉淀与分层管理**、**交付物契约与证据续规划**、
+**流式与实时执行透明度**、**网页抓取代理容错**以及 **Wails 3.2.0 / React 19 工具链升级**进行了
+重点增强。
 
-## 首个版本包含
+## 重点更新
 
-- **持久化任务运行时**：每条输入落成可追踪任务，支持规划、多步骤工具调用、Checkpoint、
-  暂停/恢复/取消、幂等重试、崩溃恢复保护，以及工具失败后的有限次 AI 修复。
-- **本地工具与外部 Agent**：内置 FileSystem、PowerShell/Shell、`schedule.*` 与只读
-  `memory.list`/`task.list`；通过独立子进程接入 Codex/DSH CLI 和 MCP stdio Server。
-- **安全审批与工作区边界**：L0–L4 风险分级，L2 默认自动放行且可关闭，L3 必须审批，
-  L4 每次执行单独审批；内置文件工具按任务工作区与额外授权目录校验真实路径。
-- **模型、记忆与自动化**：支持 OpenAI-compatible 端点、多模型配置与连接测试；五类长期记忆、
-  FTS5 搜索；单次/每日/每周/间隔定时任务、运行历史与 Windows Toast 通知。
-- **本地语音**：SenseVoice 模型按需下载并校验 SHA-256，可在 Windows x64 本机推理；也支持
-  自定义命令型 ASR。音频不用于云端识别请求。
-- **桌面与独立运行时**：Wails 3 + React 桌面工作台、托盘、单实例、深浅主题；同一个 exe 的
-  `agent` 模式提供 Bearer 鉴权的 HTTP/WebSocket Gateway，`backup`/`restore`/`integrity`
-  提供离线数据生命周期工具。
-- **网页搜索容错**：`web.search` 在 Bing 低相关时保留用户显式查询约束并有限重试/简化，
-  按顺序回退 AnySearch、Exa MCP、Keenable MCP、Firecrawl 与 DuckDuckGo；结果按词边界和
-  版本标识校验相关性，不把无关结果当作当前证据。
+### 新增
 
-## 开源首发整理
+- **记忆主动沉淀与分层管理 V1**：用户发起的对话/任务终态后后台自动抽取长期候选，经证据原文校验、
+  敏感/临时/推断过滤与去重归并落库（默认开启，可在设置关闭）。记忆重构为分层树（作用域画像 L3 →
+  主题卡 L2 → 原子事实 L1 → 来源证据），规划器采用渐进披露并新增只读 `memory.read` 下钻工具；
+  记忆页改为树形管理，支持事实增删改与摘要锁定/归档/重建。
+- **交付物契约与证据续规划**：任务计划新增 `deliverable` 契约并在规划、修复、续规划、总结和最终
+  回复中贯穿验收；计划执行完后增加有上限的证据续规划（默认最多 6 轮、总步数上限 20 步），避免
+  以空文件或占位模板代替交付物。
+- **`web.fetch` 网页正文抓取与代理容错**：支持按 URL 读取 HTML/文本正文、自动处理字符集与拒绝
+  内网/二进制附件；新增代理配置、403 重试、本地代理进程探测及设置页入口。
+- **流式回复与执行过程透明化**：支持流式回复输出与外部 Agent 实时进度透传；对话中可实时滚动查看
+  当前步骤的思考与输入/输出明细；新增步骤耗时与 Token 使用统计显示。
+- **工作台与通知体验**：任务巡检右侧边栏支持拖动调整宽度并记忆；Windows 系统通知支持点击拉起
+  主界面，并按任务来源跳转至对话页或定时任务页。
 
-- 补齐 README、贡献指南、安全策略、CHANGELOG、文档索引、路线图、验证记录、Issue/PR 模板、
-  Windows CI 与 Dependabot。
-- 去除重复的 PRD/TDD 副本、私人本机路径、旧内部审查记录和含真实用户信息的截图。
-- 统一 Go 格式与 CLI 帮助，修正 API、MCP 审批与语音默认目录等文档漂移。
-- Windows 版本资源、CLI 版本与前端包版本统一为 `0.1.0`。
+### 改进
 
-## 首次使用与升级
+- 所有规划类模型调用统一注入带时区的当前时间、星期、动态最大步骤数以及“呦呦”身份与名字由来。
+- 规划与整理提示词集中管理并精简，强化“先取证据再写入、检索后主动读取正文”的执行规则。
+- 核心依赖升级：Wails 至 v3.2.0（同步 `@wailsio/runtime`）、React 至 19、`lucide-react` 至
+  1.96.0、`react-markdown` 至 10.1.0、TypeScript 至 7.1.2。
 
-- 这是首个公开版本，没有更早的公开版本需要迁移。
-- 数据目录沿用 `%APPDATA%\YOUYOU`；若你使用过开发构建，升级前请先退出全部 `YOUYOU.exe`
-  进程并用 `YOUYOU.exe backup <目标.db>` 备份数据库。
-- 首次运行后，在「设置 → 模型」配置任意 OpenAI 兼容端点，并在对话页顶部选择工作区文件夹。
-- 未配置模型时仍可使用 README 列出的确定性本地指令。
+### 修复
+
+- 外部委派（`codex.delegate`/`dsh.delegate`）失败后改用本地工具路径，并增加修复规划瞬时重试
+  与上下文压缩。
+- `filesystem.search` 在 `files_scanned=0` 时明确报错，避免误报成功无匹配。
+- 最终整理与自动检查以磁盘实际交付物为准，并对缺失文件支持 AI 修复。
+- Shell 工具超时或取消时终止完整子进程树并限制管道等待。
+- 优化系统弹窗正文，修复任务执行动态展示、交付物检查及模型规划稳定性问题。
+
+## 升级与使用提示
+
+- 升级前请先退出全部 `YOUYOU.exe` 进程，建议用 `YOUYOU.exe backup <目标.db>` 备份
+  `%APPDATA%\YOUYOU` 中的数据库。
+- 记忆主动沉淀默认开启，如不需要可在「设置」中关闭。
 - 发布包**未做代码签名**，Windows SmartScreen 可能提示“无法识别的应用”；请先核对下方
   SHA-256 再运行。
 - 发布版使用 Windows GUI 子系统，Explorer 双击不会先弹出控制台窗口。脚本调用 `version`、
   `backup`、`integrity` 等子命令时请通过 PowerShell 管道捕获输出，例如
-  `YOUYOU.exe version | Out-String`；不要在脚本里依赖裸调用同步等待。
+  `YOUYOU.exe version | Out-String`。
 
 ## 系统要求与已知边界
 
@@ -53,15 +58,15 @@
 - Shell、Codex、DSH、MCP 或命令型 ASR 可执行本机命令；它们不是操作系统级沙箱，请只启用你
   信任的工具与配置。
 - Gateway 默认监听 `127.0.0.1`，不提供 TLS 或设备配对，不能直接暴露到公网。
-- 完整边界见仓库 [README](https://github.com/snowtraces/youyou/blob/v0.1.0/README.md) 与
-  [SECURITY.md](https://github.com/snowtraces/youyou/blob/v0.1.0/SECURITY.md)。
+- 完整边界见仓库 [README](https://github.com/snowtraces/youyou/blob/v0.2.0/README.md) 与
+  [SECURITY.md](https://github.com/snowtraces/youyou/blob/v0.2.0/SECURITY.md)。
 
 ## 发布产物
 
-- `youyou-v0.1.0-windows-amd64.exe`，大小 **22,233,088 B（约 21.20 MiB）**
-- SHA-256：`42C8DE4874889B7A7243B95168A26F8B48F01D42C1FCA5781C30246F3750BB03`
+- `youyou-v0.2.0-windows-amd64.exe`，大小 **22,966,784 B（约 21.90 MiB）**
+- SHA-256：`BBA3C409EA074DD6C57F5F76BC0356433C447F390E85F6FC317364B0149437E4`
 
 产物为单个可执行文件，已嵌入桌面与 CLI 所需代码和前端资源；无需安装其他 exe。WebView2
 Runtime 由系统提供，SenseVoice 模型/运行库仅在用户触发语音准备时按需下载。
 
-完整变更见仓库 `CHANGELOG.md` 的 `0.1.0` 小节；发布构建与校验流程见 `docs/release.md`。
+完整变更见仓库 `CHANGELOG.md` 的 `0.2.0` 小节；发布构建与校验流程见 `docs/release.md`。

@@ -43,8 +43,8 @@ import (
 )
 
 // Version is the application version. Release builds may override it through
-// -ldflags "-X github.com/snowtraces/youyou/internal/app.Version=0.1.0".
-var Version = "0.1.0"
+// -ldflags "-X github.com/snowtraces/youyou/internal/app.Version=0.2.0".
+var Version = "0.2.0"
 
 type Config struct {
 	DataDir       string

@@ -3,10 +3,11 @@
 本文件区分“当前可验证能力”与仍属规划的方向，不构成交付时间承诺。产品背景见
 [PRD](PRD.md)，设计基线见 [TDD](TDD.md)，最新验证范围见 [VALIDATION](VALIDATION.md)。
 
-## 当前可用（0.1.0）
+## 当前可用（0.2.0）
 
 - Windows 桌面、Windows 托盘与单实例；单个 `YOUYOU.exe` 同时支持 `agent`、`backup`、`restore`、`integrity`。
-- 持久化任务状态机、步骤/事件/审批记录、Checkpoint、暂停/恢复/取消、幂等重试、崩溃恢复保护和最多两轮 AI 失败修复。
+- 记忆主动沉淀与分层记忆树（作用域画像 → 主题卡 → 原子事实）、`memory.read` 只读下钻；网页正文读取 `web.fetch` 与本地代理自动探测。
+- 持久化任务状态机、步骤/事件/审批记录、Checkpoint、暂停/恢复/取消、幂等重试、崩溃恢复保护、交付物契约与验收、基于证据的续规划和有限次 AI 失败修复；步骤耗时与 Token 使用统计、流式输出与实时执行动态。
 - FileSystem、PowerShell/Shell、Codex/DSH CLI Adapter、MCP stdio、内置调度工具与多引擎网页搜索。
 - OpenAI-compatible 模型配置、连接测试、长期记忆、定时任务、Windows 通知。
 - SenseVoice 本地语音资源校验/下载与推理、命令型 ASR 和本机录音链路。
@@ -14,7 +15,7 @@
 
 ## 规划中
 
-以下条目来自早期 PRD/TDD，尚未随 `0.1.0` 交付：
+以下条目来自早期 PRD/TDD，尚未随 `0.2.0` 交付：
 
 | 方向 | 现状 | 可能的下一步 |
 |---|---|---|

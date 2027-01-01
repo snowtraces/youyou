@@ -415,12 +415,12 @@ func TestMissingWorkspaceFileTriggersAIRepairInsteadOfDirectFail(t *testing.T) {
 			"additionalProperties": false,
 		},
 		run: func(_ context.Context, in map[string]any) (*types.ToolResult, error) {
-		readCalls.Add(1)
-		if in["path"] == "actual.html" {
-			return &types.ToolResult{Success: true, Output: "<html>ok</html>"}, nil
-		}
-		return &types.ToolResult{Success: false, Error: "unexpected path"}, nil
-	}}
+			readCalls.Add(1)
+			if in["path"] == "actual.html" {
+				return &types.ToolResult{Success: true, Output: "<html>ok</html>"}, nil
+			}
+			return &types.ToolResult{Success: false, Error: "unexpected path"}, nil
+		}}
 	h := newHarness(t, false, readTool)
 	h.queuePlan(types.PlanStep{ID: "read-wrong", Title: "读错路径", Type: "tool", Tool: "filesystem.read", Input: map[string]any{"path": "index.html"}})
 	h.planner.repairOutcomes = []*PlanOutcome{{

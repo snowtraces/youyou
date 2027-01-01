@@ -23,9 +23,10 @@ $frontend = Join-Path $root "frontend\package.json"
 if (Test-Path $frontend) {
     Push-Location (Join-Path $root "frontend")
     try {
-        if (-not (Test-Path "node_modules")) { & npm install; if ($LASTEXITCODE -ne 0) { throw "npm install failed" } }
-        & npm run typecheck; if ($LASTEXITCODE -ne 0) { throw "frontend typecheck failed" }
-        & npm run build; if ($LASTEXITCODE -ne 0) { throw "frontend build failed" }
+        $npmCmd = if ($IsWindows -or $env:OS -eq "Windows_NT") { "npm.cmd" } else { "npm" }
+        if (-not (Test-Path "node_modules")) { & $npmCmd install; if ($LASTEXITCODE -ne 0) { throw "npm install failed" } }
+        & $npmCmd run typecheck; if ($LASTEXITCODE -ne 0) { throw "frontend typecheck failed" }
+        & $npmCmd run build; if ($LASTEXITCODE -ne 0) { throw "frontend build failed" }
     } finally {
         Pop-Location
     }

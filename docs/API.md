@@ -1,6 +1,6 @@
 # 呦呦 YOUYOU API 与事件协议
 
-本文档随 `main` 分支维护，对应当前 `0.1.0` 实现（V1.5 设计基线，Wails 3 + React）。桌面 UI 通过 Wails 3 进程内绑定调用
+本文档随 `main` 分支维护，对应当前 `0.2.0` 实现（V1.5 设计基线，Wails 3 + React）。桌面 UI 通过 Wails 3 进程内绑定调用
 `internal/api.Service`；`YOUYOU.exe agent` 无窗口模式与未来的远程客户端通过同一 Service
 上方的认证 HTTP + WebSocket Gateway 访问。两种入口共享同一套 SQLite 数据、安全策略、
 任务引擎和事件模型，不各自实现业务逻辑。
