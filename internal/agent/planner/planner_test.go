@@ -860,3 +860,28 @@ func TestIdentityPromptInjectedInPlanAndFinalize(t *testing.T) {
 		}
 	}
 }
+
+func TestStripPlaceholderWebFetchSteps(t *testing.T) {
+	steps := []types.PlanStep{
+		{Title: "search", Type: "tool", Tool: "web.search", Input: map[string]any{"query": "芯片制造流程"}},
+		{Title: "placeholder", Type: "tool", Tool: "web.fetch", Input: map[string]any{"url": "https://example.com/placeholder"}},
+		{Title: "empty", Type: "tool", Tool: "web.fetch", Input: map[string]any{"url": "   "}},
+		{Title: "example-org", Type: "tool", Tool: "web.fetch", Input: map[string]any{"url": "https://www.example.org/page"}},
+		{Title: "real", Type: "tool", Tool: "web.fetch", Input: map[string]any{"url": "https://zh.wikipedia.org/wiki/IC"}},
+	}
+	got := stripPlaceholderWebFetchSteps(steps)
+	if len(got) != 2 {
+		t.Fatalf("expected 2 steps kept, got %d: %+v", len(got), got)
+	}
+	if got[0].Tool != "web.search" || got[1].Input["url"] != "https://zh.wikipedia.org/wiki/IC" {
+		t.Fatalf("unexpected kept steps: %+v", got)
+	}
+
+	// Without web.search, do not drop standalone web.fetch steps.
+	standalone := []types.PlanStep{
+		{Title: "fetch", Type: "tool", Tool: "web.fetch", Input: map[string]any{"url": "https://example.com/placeholder"}},
+	}
+	if got := stripPlaceholderWebFetchSteps(standalone); len(got) != 1 {
+		t.Fatalf("expected standalone step preserved, got %+v", got)
+	}
+}

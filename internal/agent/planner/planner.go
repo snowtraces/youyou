@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -704,9 +705,62 @@ func (p *Planner) planWithModel(ctx context.Context, req task.PlanRequest, cfg *
 		if goal == "" {
 			goal = req.Task.Title
 		}
-		return &task.PlanOutcome{Plan: &types.Plan{Goal: goal, Deliverable: parsed.Deliverable, Steps: parsed.Steps}}, nil
+		steps := stripPlaceholderWebFetchSteps(parsed.Steps)
+		return &task.PlanOutcome{Plan: &types.Plan{Goal: goal, Deliverable: parsed.Deliverable, Steps: steps}}, nil
 	}
 	return nil, fmt.Errorf("模型规划输出不是合法 JSON: %w", parseErr)
+}
+
+// stripPlaceholderWebFetchSteps drops pre-planned web.fetch steps that use a
+// fabricated placeholder URL (for example https://example.com/placeholder)
+// alongside web.search steps. The continue phase schedules real web.fetch calls
+// once search returns actual URLs.
+func stripPlaceholderWebFetchSteps(steps []types.PlanStep) []types.PlanStep {
+	if len(steps) <= 1 {
+		return steps
+	}
+	hasSearch := false
+	for _, step := range steps {
+		if step.Tool == "web.search" {
+			hasSearch = true
+			break
+		}
+	}
+	if !hasSearch {
+		return steps
+	}
+	filtered := make([]types.PlanStep, 0, len(steps))
+	for _, step := range steps {
+		if step.Tool == "web.fetch" && isPlaceholderFetchURL(step.Input) {
+			continue
+		}
+		filtered = append(filtered, step)
+	}
+	if len(filtered) == 0 {
+		return steps
+	}
+	return filtered
+}
+
+func isPlaceholderFetchURL(input map[string]any) bool {
+	raw, _ := input["url"].(string)
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return true
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Hostname() == "" {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSuffix(parsed.Hostname(), "."))
+	switch host {
+	case "example.com", "www.example.com", "example.org", "www.example.org", "example.net", "www.example.net":
+		return true
+	}
+	if strings.HasSuffix(host, ".example") {
+		return true
+	}
+	return false
 }
 
 // projectScope keeps project-scoped memory aligned with the folder bound to
