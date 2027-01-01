@@ -1,6 +1,6 @@
 // Real Wails 3 adapter. This module is the only place that invokes generated
 // bindings or Wails runtime APIs; it never falls back to mock on failure.
-import { Events } from "@wailsio/runtime";
+import { Browser, Events } from "@wailsio/runtime";
 import { Service } from "../../bindings/github.com/snowtraces/youyou/internal/api/index.js";
 import type { YouyouApi, YouyouClient } from "./client";
 import type { YouyouEvent } from "./types";
@@ -81,6 +81,10 @@ function subscribe(listener: (event: YouyouEvent) => void): () => void {
   };
 }
 
+function openExternalUrl(url: string): Promise<void> {
+  return Browser.OpenURL(url);
+}
+
 export function createRealClient(): YouyouClient {
-  return { kind: "wails", ...realApi, subscribe };
+  return { kind: "wails", ...realApi, openExternalUrl, subscribe };
 }

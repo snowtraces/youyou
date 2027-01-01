@@ -1,13 +1,105 @@
-import { useState, type ReactNode } from "react";
+import { Children, Fragment, useState, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { AlertTriangle, Camera, Check, Copy, Maximize2, RefreshCw, X } from "lucide-react";
+import { AlertTriangle, Camera, Check, Copy, ExternalLink, FolderOpen, Maximize2, RefreshCw, X } from "lucide-react";
 import type { FilePreview } from "../api/types";
 import { copyText, errorMessage } from "../lib/format";
 import { useAppStore } from "../store/AppStore";
-import { PreviewLightboxModal, type PreviewLightboxTarget } from "./ChatMediaPreview";
+import { fileBaseName, PreviewLightboxModal, type PreviewLightboxTarget } from "./ChatMediaPreview";
 
 const PREVIEWABLE_CODE_LANGS = new Set(["html", "htm", "svg"]);
+const WINDOWS_FILE_PATH_RE = /[A-Za-z]:\\(?:[^\\/:*?"<>|\r\n`]+\\)+[^\\/:*?"<>|\r\n`]+\.[A-Za-z0-9]{1,10}/g;
+
+function isExactWindowsFilePath(text: string): boolean {
+  const trimmed = text.trim();
+  const re = new RegExp(`^${WINDOWS_FILE_PATH_RE.source}$`);
+  return re.test(trimmed);
+}
+
+function LocalFileChip({ path, taskId }: { path: string; taskId?: string }) {
+  const { api, toast } = useAppStore();
+  const [busy, setBusy] = useState<"open" | "reveal" | null>(null);
+  const name = fileBaseName(path);
+
+  const handleOpen = async (reveal: boolean) => {
+    if (!taskId || busy !== null) return;
+    setBusy(reveal ? "reveal" : "open");
+    try {
+      await api.OpenTaskGeneratedFile(taskId, path, reveal);
+    } catch (caught) {
+      toast("error", errorMessage(caught));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <span className="local-file-chip" title={path}>
+      <span className="local-file-chip__name">{name}</span>
+      {taskId && (
+        <span className="local-file-chip__actions">
+          <button
+            type="button"
+            className="local-file-chip__btn"
+            title="打开文件"
+            aria-label={`打开文件 ${name}`}
+            disabled={busy !== null}
+            onClick={() => void handleOpen(false)}
+          >
+            {busy === "open" ? (
+              <RefreshCw size={12} className="spin" aria-hidden="true" />
+            ) : (
+              <ExternalLink size={12} aria-hidden="true" />
+            )}
+          </button>
+          <button
+            type="button"
+            className="local-file-chip__btn"
+            title="在文件夹中查看"
+            aria-label={`在文件夹中查看 ${name}`}
+            disabled={busy !== null}
+            onClick={() => void handleOpen(true)}
+          >
+            {busy === "reveal" ? (
+              <RefreshCw size={12} className="spin" aria-hidden="true" />
+            ) : (
+              <FolderOpen size={12} aria-hidden="true" />
+            )}
+          </button>
+        </span>
+      )}
+    </span>
+  );
+}
+
+function replaceTextFilePaths(text: string, taskId?: string): ReactNode {
+  WINDOWS_FILE_PATH_RE.lastIndex = 0;
+  const parts: ReactNode[] = [];
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = WINDOWS_FILE_PATH_RE.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      parts.push(text.slice(lastIndex, match.index));
+    }
+    const matchedPath = match[0];
+    parts.push(<LocalFileChip key={`${match.index}-${matchedPath}`} path={matchedPath} taskId={taskId} />);
+    lastIndex = match.index + matchedPath.length;
+  }
+  if (lastIndex === 0) return text;
+  if (lastIndex < text.length) {
+    parts.push(text.slice(lastIndex));
+  }
+  return parts;
+}
+
+function renderWithFileChips(children: ReactNode, taskId?: string): ReactNode {
+  return Children.map(children, (child, index) => {
+    if (typeof child === "string") {
+      return <Fragment key={index}>{replaceTextFilePaths(child, taskId)}</Fragment>;
+    }
+    return child;
+  });
+}
 
 function CodeBlock({
   code,
@@ -192,7 +284,16 @@ function MarkdownImage({
 }
 
 /** Markdown is rendered without raw HTML, so model/tool output cannot inject markup. */
-export function MarkdownRenderer({ content, className }: { content: string; className?: string }) {
+export function MarkdownRenderer({
+  content,
+  className,
+  taskId,
+}: {
+  content: string;
+  className?: string;
+  taskId?: string;
+}) {
+  const { api, toast } = useAppStore();
   const [lightbox, setLightbox] = useState<PreviewLightboxTarget | null>(null);
 
   return (
@@ -201,6 +302,10 @@ export function MarkdownRenderer({ content, className }: { content: string; clas
         remarkPlugins={[remarkGfm]}
         components={{
           pre: ({ children }) => <>{children}</>,
+          p: ({ children }) => <p>{renderWithFileChips(children, taskId)}</p>,
+          li: ({ children }) => <li>{renderWithFileChips(children, taskId)}</li>,
+          td: ({ children }) => <td>{renderWithFileChips(children, taskId)}</td>,
+          strong: ({ children }) => <strong>{renderWithFileChips(children, taskId)}</strong>,
           code: ({ className: codeClassName, children }) => {
             const text = String(children ?? "").replace(/\n$/, "");
             const match = /language-([\w-]+)/.exec(codeClassName || "");
@@ -213,6 +318,9 @@ export function MarkdownRenderer({ content, className }: { content: string; clas
                 />
               );
             }
+            if (isExactWindowsFilePath(text)) {
+              return <LocalFileChip path={text.trim()} taskId={taskId} />;
+            }
             return <code className={codeClassName || undefined}>{children}</code>;
           },
           img: ({ src, alt }) => (
@@ -222,12 +330,21 @@ export function MarkdownRenderer({ content, className }: { content: string; clas
               onOpenLightbox={setLightbox}
             />
           ),
-          a: ({ href, children, ...rest }) => {
-            const external = /^https?:\/\//i.test(href || "");
+          a: ({ href, children, onClick, ...rest }) => {
+            const url = (href || "").trim();
+            const external = /^https?:\/\//i.test(url);
             return (
               <a
                 href={href}
                 {...(external ? { target: "_blank", rel: "noopener noreferrer" } : {})}
+                onClick={(event) => {
+                  onClick?.(event);
+                  if (!external || event.defaultPrevented) return;
+                  event.preventDefault();
+                  void api.openExternalUrl(url).catch((caught) => {
+                    toast("error", errorMessage(caught));
+                  });
+                }}
                 {...rest}
               >
                 {children}

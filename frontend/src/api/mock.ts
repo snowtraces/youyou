@@ -161,6 +161,10 @@ export class MockBackend implements YouyouClient, YouyouApi {
     this.s = createSeedState();
   }
 
+  openExternalUrl = async (url: string): Promise<void> => {
+    window.open(url, "_blank", "noopener,noreferrer");
+  };
+
   subscribe = (listener: (event: YouyouEvent) => void): (() => void) => {
     this.listeners.add(listener);
     return () => {

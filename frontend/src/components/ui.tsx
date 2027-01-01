@@ -174,6 +174,7 @@ export interface ModalProps {
   size?: "sm" | "md" | "lg";
   busy?: boolean;
   icon?: LucideIcon;
+  className?: string;
 }
 
 const FOCUSABLE =
@@ -189,6 +190,7 @@ export function Modal({
   size = "md",
   busy = false,
   icon: Icon,
+  className,
 }: ModalProps) {
   const titleId = useId();
   const descriptionId = useId();
@@ -257,7 +259,7 @@ export function Modal({
     >
       <div
         ref={panelRef}
-        className={cx("modal", `modal--${size}`)}
+        className={cx("modal", `modal--${size}`, className)}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}

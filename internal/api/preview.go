@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -23,7 +22,6 @@ const (
 	htmlScreenshotWidth   = 1280
 	htmlScreenshotHeight  = 800
 	htmlScreenshotTimeout = 20 * time.Second
-	maxScreenshotCache    = 32
 )
 
 // FilePreview describes an inline preview payload returned to the desktop UI.
@@ -67,58 +65,17 @@ var textExtensions = map[string]struct{}{
 	".yml":  {},
 }
 
-type screenshotCacheEntry struct {
-	key     string
-	dataURL string
-	size    int64
-}
+// captureHTMLScreenshotFn allows unit tests to stub headless browser rendering.
+var captureHTMLScreenshotFn = captureHTMLScreenshot
 
-var (
-	screenshotCacheMu sync.Mutex
-	screenshotCache   []screenshotCacheEntry
-	// captureHTMLScreenshotFn allows unit tests to stub headless browser rendering.
-	captureHTMLScreenshotFn = captureHTMLScreenshot
-)
-
-func getCachedScreenshot(key string) (string, int64, bool) {
-	screenshotCacheMu.Lock()
-	defer screenshotCacheMu.Unlock()
-	for i, entry := range screenshotCache {
-		if entry.key == key {
-			// Move to end (most recently used).
-			if i != len(screenshotCache)-1 {
-				screenshotCache = append(screenshotCache[:i], screenshotCache[i+1:]...)
-				screenshotCache = append(screenshotCache, entry)
-			}
-			return entry.dataURL, entry.size, true
-		}
-	}
-	return "", 0, false
-}
-
-func putCachedScreenshot(key, dataURL string, size int64) {
-	screenshotCacheMu.Lock()
-	defer screenshotCacheMu.Unlock()
-	for i, entry := range screenshotCache {
-		if entry.key == key {
-			screenshotCache[i] = screenshotCacheEntry{key: key, dataURL: dataURL, size: size}
-			return
-		}
-	}
-	if len(screenshotCache) >= maxScreenshotCache {
-		screenshotCache = screenshotCache[1:]
-	}
-	screenshotCache = append(screenshotCache, screenshotCacheEntry{key: key, dataURL: dataURL, size: size})
-}
-
-func (s *Service) resolveAllowedTaskGeneratedFile(taskID, path string) (string, os.FileInfo, error) {
+func (s *Service) resolveAllowedTaskGeneratedFile(taskID, path string) (string, string, os.FileInfo, error) {
 	detail, err := s.GetTaskDetail(taskID)
 	if err != nil {
-		return "", nil, err
+		return "", "", nil, err
 	}
 	requestedPath, err := filepath.Abs(filepath.Clean(strings.TrimSpace(path)))
 	if err != nil {
-		return "", nil, fmt.Errorf("无效的文件路径: %w", err)
+		return "", "", nil, fmt.Errorf("无效的文件路径: %w", err)
 	}
 	allowed := false
 	for _, generatedPath := range detail.GeneratedFiles {
@@ -128,23 +85,23 @@ func (s *Service) resolveAllowedTaskGeneratedFile(taskID, path string) (string, 
 		}
 	}
 	if !allowed {
-		return "", nil, errors.New("该文件不在此任务成功生成的文件清单中")
+		return "", "", nil, errors.New("该文件不在此任务成功生成的文件清单中")
 	}
 	resolvedPath, err := filepath.EvalSymlinks(requestedPath)
 	if err != nil {
-		return "", nil, fmt.Errorf("生成文件不可用: %w", err)
+		return "", "", nil, fmt.Errorf("生成文件不可用: %w", err)
 	}
 	info, err := os.Stat(resolvedPath)
 	if err != nil {
-		return "", nil, fmt.Errorf("读取生成文件失败: %w", err)
+		return "", "", nil, fmt.Errorf("读取生成文件失败: %w", err)
 	}
 	if !info.Mode().IsRegular() {
-		return "", nil, errors.New("生成产物不是普通文件")
+		return "", "", nil, errors.New("生成产物不是普通文件")
 	}
 	if !withinAnyPath(resolvedPath, taskAllowedRoots(detail.Task.Workspace, s.core.Security.Policy())) {
-		return "", nil, errors.New("生成文件已移出任务的授权目录")
+		return "", "", nil, errors.New("生成文件已移出任务的授权目录")
 	}
-	return resolvedPath, info, nil
+	return detail.Task.Workspace, resolvedPath, info, nil
 }
 
 // PreviewTaskFile returns a safe inline preview for a generated task file.
@@ -155,7 +112,7 @@ func (s *Service) PreviewTaskFile(taskID, path string) (*FilePreview, error) {
 	if err := s.requireCore(); err != nil {
 		return nil, err
 	}
-	resolvedPath, info, err := s.resolveAllowedTaskGeneratedFile(taskID, path)
+	workspace, resolvedPath, info, err := s.resolveAllowedTaskGeneratedFile(taskID, path)
 	if err != nil {
 		return nil, err
 	}
@@ -181,17 +138,23 @@ func (s *Service) PreviewTaskFile(taskID, path string) (*FilePreview, error) {
 	}
 
 	if _, ok := htmlExtensions[ext]; ok {
-		cacheKey := fmt.Sprintf("%s|%d|%d", resolvedPath, info.ModTime().UnixNano(), info.Size())
-		if dataURL, shotSize, hit := getCachedScreenshot(cacheKey); hit {
+		if pngBytes, entry, hit := loadWorkspacePreviewCache(workspace, resolvedPath, info); hit {
+			w, h := entry.Width, entry.Height
+			if w == 0 {
+				w = htmlScreenshotWidth
+			}
+			if h == 0 {
+				h = htmlScreenshotHeight
+			}
 			return &FilePreview{
 				Kind:      "html_screenshot",
 				Name:      name,
 				Path:      resolvedPath,
 				MimeType:  "image/png",
-				DataURL:   dataURL,
-				SizeBytes: shotSize,
-				Width:     htmlScreenshotWidth,
-				Height:    htmlScreenshotHeight,
+				DataURL:   "data:image/png;base64," + base64.StdEncoding.EncodeToString(pngBytes),
+				SizeBytes: int64(len(pngBytes)),
+				Width:     w,
+				Height:    h,
 				Cached:    true,
 			}, nil
 		}
@@ -228,9 +191,9 @@ func (s *Service) PreviewTaskFile(taskID, path string) (*FilePreview, error) {
 			"elapsed_ms", time.Since(start).Milliseconds(),
 			"png_bytes", len(pngBytes),
 		)
+		saveWorkspacePreviewCache(workspace, resolvedPath, info, pngBytes, htmlScreenshotWidth, htmlScreenshotHeight)
 		dataURL := "data:image/png;base64," + base64.StdEncoding.EncodeToString(pngBytes)
 		shotSize := int64(len(pngBytes))
-		putCachedScreenshot(cacheKey, dataURL, shotSize)
 		return &FilePreview{
 			Kind:      "html_screenshot",
 			Name:      name,

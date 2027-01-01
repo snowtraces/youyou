@@ -102,6 +102,7 @@ export function PreviewLightboxModal({
         .filter(Boolean)
         .join(" · ")}
       size="lg"
+      className="modal--preview"
       footer={
         <div className="preview-lightbox__footer">
           <div className="preview-lightbox__footer-left">

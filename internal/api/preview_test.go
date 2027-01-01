@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -175,5 +176,97 @@ func TestScreenshotHTMLSnippet(t *testing.T) {
 	}
 	if !strings.Contains(capturedHTML, "<!doctype html>") || !strings.Contains(capturedHTML, "<svg") {
 		t.Fatalf("expected wrapped HTML document, got %q", capturedHTML)
+	}
+}
+
+func TestWorkspacePreviewCachePersistenceAndCleanup(t *testing.T) {
+	svc, _, ws := newAPIHarness(t)
+
+	htmlPath := filepath.Join(ws, "page.html")
+	if err := os.WriteFile(htmlPath, []byte("<!doctype html><html><body>v1</body></html>"), 0o644); err != nil {
+		t.Fatalf("write html: %v", err)
+	}
+	createRecordedGeneratedTask(t, svc, "task-persist-cache", ws, htmlPath)
+
+	orig := captureHTMLScreenshotFn
+	t.Cleanup(func() { captureHTMLScreenshotFn = orig })
+
+	calls := 0
+	pngV1 := []byte{0x89, 0x50, 0x4E, 0x47, 1, 1, 1}
+	pngV2 := []byte{0x89, 0x50, 0x4E, 0x47, 2, 2, 2}
+	captureHTMLScreenshotFn = func(_ context.Context, _ string) ([]byte, error) {
+		calls++
+		if calls == 1 {
+			return pngV1, nil
+		}
+		return pngV2, nil
+	}
+
+	first, err := svc.PreviewTaskFile("task-persist-cache", htmlPath)
+	if err != nil {
+		t.Fatalf("first preview: %v", err)
+	}
+	if first.Cached {
+		t.Fatalf("expected miss on first preview")
+	}
+
+	indexPath := filepath.Join(ws, ".preview", "index.json")
+	rawIdx, err := os.ReadFile(indexPath)
+	if err != nil {
+		t.Fatalf("expected .preview/index.json to exist: %v", err)
+	}
+	var idx previewCacheIndex
+	if err := json.Unmarshal(rawIdx, &idx); err != nil {
+		t.Fatalf("unmarshal index.json: %v", err)
+	}
+	key := previewCacheKey(ws, htmlPath)
+	entry1, ok := idx.Entries[key]
+	if !ok {
+		t.Fatalf("expected entry for key %q in index: %+v", key, idx.Entries)
+	}
+	oldPNGPath := filepath.Join(ws, ".preview", entry1.File)
+	if _, err := os.Stat(oldPNGPath); err != nil {
+		t.Fatalf("expected cached png %s to exist: %v", oldPNGPath, err)
+	}
+
+	// Ensure taskGeneratedFiles ignores hidden .preview directory.
+	detail, err := svc.GetTaskDetail("task-persist-cache")
+	if err != nil {
+		t.Fatalf("GetTaskDetail: %v", err)
+	}
+	for _, gf := range detail.GeneratedFiles {
+		if strings.Contains(strings.ToLower(gf), ".preview") {
+			t.Fatalf("generated files must not include .preview artifacts: %v", detail.GeneratedFiles)
+		}
+	}
+
+	// Delete cached png -> should re-capture and recover.
+	if err := os.Remove(oldPNGPath); err != nil {
+		t.Fatalf("remove png: %v", err)
+	}
+	recovered, err := svc.PreviewTaskFile("task-persist-cache", htmlPath)
+	if err != nil {
+		t.Fatalf("recovered preview: %v", err)
+	}
+	if recovered.Cached || calls != 2 {
+		t.Fatalf("expected cache miss after png removal, cached=%v calls=%d", recovered.Cached, calls)
+	}
+
+	// Modify source html -> should replace old png file.
+	if err := os.WriteFile(htmlPath, []byte("<!doctype html><html><body>v2 longer content</body></html>"), 0o644); err != nil {
+		t.Fatalf("update html: %v", err)
+	}
+	future := time.Now().Add(2 * time.Second)
+	_ = os.Chtimes(htmlPath, future, future)
+
+	updated, err := svc.PreviewTaskFile("task-persist-cache", htmlPath)
+	if err != nil {
+		t.Fatalf("updated preview: %v", err)
+	}
+	if updated.Cached || calls != 3 {
+		t.Fatalf("expected cache miss after source change, cached=%v calls=%d", updated.Cached, calls)
+	}
+	if _, err := os.Stat(oldPNGPath); !os.IsNotExist(err) {
+		t.Fatalf("expected obsolete png %s to be deleted", oldPNGPath)
 	}
 }

@@ -933,7 +933,7 @@ function MessageItem({
     <article className={cx("message", isUser ? "message--user" : "message--assistant")}>
       <div className="message__main">
         <div className={cx("message__bubble", isUser ? "user-bubble" : "assistant-bubble")}>
-          {isUser ? message.content : <MarkdownRenderer content={message.content} />}
+          {isUser ? message.content : <MarkdownRenderer content={message.content} taskId={message.task_id} />}
         </div>
         {showArtifactPreview && message.task_id && (
           <ChatTaskArtifactsPreview

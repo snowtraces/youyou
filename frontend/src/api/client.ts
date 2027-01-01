@@ -12,6 +12,7 @@ export type YouyouApi = {
 
 export interface YouyouClient extends YouyouApi {
   kind: "wails" | "mock";
+  openExternalUrl(url: string): Promise<void>;
   subscribe(listener: (event: YouyouEvent) => void): () => void;
 }
 
