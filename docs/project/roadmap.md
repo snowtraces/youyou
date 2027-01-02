@@ -1,7 +1,7 @@
 # 路线图
 
 本文件区分“当前可验证能力”与仍属规划的方向，不构成交付时间承诺。产品背景见
-[PRD](PRD.md)，设计基线见 [TDD](TDD.md)，最新验证范围见 [VALIDATION](VALIDATION.md)。
+[PRD](../architecture/prd.md)，设计基线见 [TDD](../architecture/tdd.md)，最新验证范围见 [VALIDATION](validation.md)。
 
 ## 当前可用（0.2.0）
 

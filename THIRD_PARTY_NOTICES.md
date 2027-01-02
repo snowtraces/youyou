@@ -44,7 +44,7 @@ their upstream licenses apply:
 
 - [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) v1.13.8 runtime releases.
 - [SenseVoice Small model files](https://www.modelscope.cn/models/xiaowangge/sherpa-onnx-sense-voice-small)
-  used through the fixed ModelScope revision listed in [docs/voice.md](docs/voice.md).
+  used through the fixed ModelScope revision listed in [docs/guides/voice.md](docs/guides/voice.md).
 
 The speech assets total roughly 250 MiB on first preparation. Automated tests
 use small fake assets only and do not download the real model or runtime.

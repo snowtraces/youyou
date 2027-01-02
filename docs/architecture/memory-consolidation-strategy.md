@@ -8,7 +8,7 @@
 
 ## 1. 要解决的问题
 
-当前长期记忆只有两条写入路径：用户显式说“记住：…”（[planner.go](../internal/agent/planner/planner.go)）
+当前长期记忆只有两条写入路径：用户显式说“记住：…”（[planner.go](../../internal/agent/planner/planner.go)）
 或用户在记忆页手工新增。对话和任务结束后没有任何自动提炼：模型没有写记忆的工具，任务引擎也不
 引用记忆模块，定时简报只读查询。
 

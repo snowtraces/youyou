@@ -1,7 +1,7 @@
 # 验证记录
 
 本文记录最近一次在维护者环境可复现的检查，不等同于对所有 Windows 配置、第三方服务或
-真实模型行为的保证。功能边界见 [README](../README.md#已知边界)，安全模型见 [SECURITY.md](../SECURITY.md)。
+真实模型行为的保证。功能边界见 [README](../../README.md#已知边界)，安全模型见 [SECURITY.md](../../SECURITY.md)。
 
 ## 环境
 

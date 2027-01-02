@@ -1,13 +1,13 @@
 # Spec: cua-policy（Computer Use 策略与一次性授权）
 
-> 所属倡议：[CAPABILITY-MAP-cua.md](CAPABILITY-MAP-cua.md)
+> 所属倡议：[capability-map.md](capability-map.md)
 > 模块 ID：`cua-policy`
 > 依赖：无（基础模块）
 > 状态：**已批准**（2027-01-02）
 
 ## Objective
 
-为 `youyou` 的原生 Windows Computer Use 提供**独立、非模型可绕过**的安全策略与授权边界。参考 DSH `dsh-computer-use` 的 App/窗口级授权与 `operation-submit` / `operation-prepare` 生命周期钩子，同时无缝复用 `youyou` 现有的 [internal/security](internal/security/policy.go) L0–L4 风险模型。
+为 `youyou` 的原生 Windows Computer Use 提供**独立、非模型可绕过**的安全策略与授权边界。参考 DSH `dsh-computer-use` 的 App/窗口级授权与 `operation-submit` / `operation-prepare` 生命周期钩子，同时无缝复用 `youyou` 现有的 [internal/security](../../../internal/security/policy.go) L0–L4 风险模型。
 
 用户故事与验收目标：
 1. 用户在一个任务中首次操控某个桌面应用（如 `notepad.exe`）时，仅需审批一次即可授权该任务在当前会话内继续对该应用执行普通 UI 操作（L1/L2），避免每点击一次都弹窗打断。

@@ -3,6 +3,7 @@
 .smoke/
 .wails/
 .worktrees/
+.review_report/
 bin/
 
 # Build, dependency and generated output

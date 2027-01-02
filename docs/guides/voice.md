@@ -227,7 +227,7 @@ Remove-Item Env:GOOS, Env:GOARCH
 自动测试覆盖 WAV 编解码与非法输入、重采样/去直流/双声道平均、配置切换与并发安全、
 命令型 Provider 的临时文件清理/超时/错误输出、固定资源 URL 与摘要、假资源下载/解压/
 校验/镜像回退，以及并发 `Prepare` 与取消路径。最近一次仓库级结果见
-[VALIDATION.md](VALIDATION.md)。
+[validation.md](../project/validation.md)。
 
 **未覆盖：** 自动测试不下载真实的约 250 MiB 模型/运行库，也不做真实模型推理或长语音
 准确率基准。相关验证需要用户主动触发资源下载后人工进行。

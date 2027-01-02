@@ -26,7 +26,7 @@
     `YOUYOU.exe version | Out-String`、`YOUYOU.exe integrity > out.txt` 等管道/重定向可用；
   - 如果从交互终端启动而标准句柄不可用，则 `AttachConsole(ATTACH_PARENT_PROCESS)` 并重新绑定
     `CONOUT$/CONIN$`；
-- 文档明确脚本应通过 PowerShell 管道或捕获获取 CLI 输出；`docs/release.md` 与发布说明在
+- 文档明确脚本应通过 PowerShell 管道或捕获获取 CLI 输出；`docs/guides/release.md` 与发布说明在
   Release 前验证版本输出、退出码和 GUI 子系统。
 - 保留 `PrepareDesktopLaunch` 以兼容开发构建的 Console 行为和从共享控制台脱离；GUI 发布版
   在 Explorer 双击时没有可见控制台，Wails 直接在当前进程启动。

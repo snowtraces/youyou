@@ -106,7 +106,7 @@ $env:YOUYOU_AGENT_TOKEN = "replace-with-at-least-16-random-characters"
 .\bin\YOUYOU.exe agent
 ```
 
-接口与鉴权细节见 [docs/API.md](docs/API.md#3-独立-agent-gateway)。
+接口与鉴权细节见 [docs/reference/api.md](docs/reference/api.md#3-独立-agent-gateway)。
 
 ## 数据与密钥
 
@@ -116,7 +116,7 @@ $env:YOUYOU_AGENT_TOKEN = "replace-with-at-least-16-random-characters"
 | SQLite 主库 | `%APPDATA%\YOUYOU\youyou.db` |
 | 日志 | `%APPDATA%\YOUYOU\logs\desktop.log`（JSON Lines） |
 | 本地语音资源 | `%APPDATA%\YOUYOU\voice` |
-| MCP 配置 | `%APPDATA%\YOUYOU\mcp.json`（见 [MCP 配置](docs/API.md#4-mcp-配置)） |
+| MCP 配置 | `%APPDATA%\YOUYOU\mcp.json`（见 [MCP 配置](docs/reference/api.md#4-mcp-配置)） |
 | Gateway 令牌 | `YOUYOU_AGENT_TOKEN`；未设置时使用或生成 `<数据目录>\agent.token` |
 | 模型 API Key | Windows Credential Manager，目标名 `YOUYOU/model/<model-id>`；SQLite 只保存引用 |
 
@@ -127,7 +127,7 @@ $env:YOUYOU_AGENT_TOKEN = "replace-with-at-least-16-random-characters"
 - `YOUYOU_DEBUG_PORT`、`YOUYOU_SMOKE_MS`：仅用于开发调试或自动化冒烟，不应在生产环境启用。
 
 SQLite 使用 WAL、外键、版本化迁移与只追加任务事件。备份使用一致性快照；恢复前必须关闭
-所有 `YOUYOU.exe` 桌面与 Agent 进程。详见 [数据备份与恢复](docs/API.md#5-数据备份与恢复)。
+所有 `YOUYOU.exe` 桌面与 Agent 进程。详见 [数据备份与恢复](docs/reference/api.md#5-数据备份与恢复)。
 
 ## 安全与隐私
 
@@ -140,7 +140,7 @@ SQLite 使用 WAL、外键、版本化迁移与只追加任务事件。备份使
 - **Shell、Codex、DSH 不是操作系统沙箱。** 内置 FileSystem 会按任务工作区与额外授权目录
   校验真实路径，但外部进程仍以当前用户权限运行，不自动提权。不要让它执行来源不明的指令。
 - **语音隐私分模式。** SenseVoice 在本机推理；命令型 ASR 会把临时 WAV 交给用户配置的程序，
-  该程序自身的联网与存储行为不受本项目控制。详见 [语音说明](docs/voice.md)。
+  该程序自身的联网与存储行为不受本项目控制。详见 [语音说明](docs/guides/voice.md)。
 - **Gateway 仅适合回环或受信网络。** 它使用 Bearer 鉴权，默认只监听 `127.0.0.1`，不提供 TLS，
   不要直接暴露到公网。
 
@@ -169,21 +169,28 @@ flowchart LR
 
 - `internal/app.Core` 不依赖 Wails，桌面与 `agent` 模式复用同一套运行时。
 - 关键状态先写 SQLite 再发事件；UI 断线后从数据库重读即可恢复。
-- 设计背景见[技术设计](docs/TDD.md)与 [ADR](docs/ADR/README.md)。
+- 设计背景见[技术设计](docs/architecture/tdd.md)与 [ADR](docs/adr/README.md)。
 
 ```text
-main.go                     单 exe 入口与桌面窗口装配
+main.go                       单 exe 入口与桌面窗口装配
 internal/
-  agent/{planner,runtime}/  规划、执行、修复与结果整理
-  api/, gateway/            Wails 绑定与认证 HTTP/WebSocket
-  app/, task/, scheduler/   Core 组合根、持久任务引擎、调度器
-  security/, workspace/     风险策略、审批与工作区约束
-  tool/                     内置工具、外部 Agent、MCP 与网页搜索
-  storage/, memory/, voice/ SQLite、记忆与本地语音
-frontend/                   React 19 + TypeScript + Vite
-migrations/                 SQLite 版本化迁移
-scripts/                    构建与测试脚本
-docs/                       产品、设计、API、ADR 与验证记录
+  agent/{planner,runtime}/    规划、执行、修复与结果整理
+  api/, gateway/              Wails 绑定与认证 HTTP/WebSocket
+  app/, bus/, cli/            Core 组合根、事件总线、CLI 参数解析
+  cua/{backend,policy,tools}/ 原生 Windows 桌面操控（UIA/Win32/授权）
+  credential/, settings/      凭据存储、应用设置与代理探测
+  model/, modelconfig/        模型网关、多模态图像处理与配置服务
+  memory/, notification/      分层记忆树与系统通知
+  task/, scheduler/           持久任务引擎与定时调度器
+  security/, workspace/       风险策略、审批与工作区约束
+  tool/                       内置工具、外部 Agent、MCP 与网页搜索
+  storage/, voice/            SQLite 存储与本地语音
+pkg/                          公共可复用包（events, readability, types）
+frontend/                     React 19 + TypeScript + Vite
+migrations/                   SQLite 版本化迁移
+build/                        Wails 3 构建模板与平台资源
+scripts/                      构建、发版与测试脚本
+docs/                         产品、架构、指南、参考、ADR 与验证文档
 ```
 
 ## 开发与测试
@@ -219,20 +226,20 @@ npm run preview
 - **其他：** Gateway 无内置 TLS/设备配对；`web.search` 依赖第三方服务，不保证 SLA；
   `max_concurrent_tasks` 与 `max_task_steps` 修改后需重启生效。
 
-更完整的路线与历史设计见 [docs/ROADMAP.md](docs/ROADMAP.md)、[PRD](docs/PRD.md)、[TDD](docs/TDD.md)。
+更完整的路线与历史设计见 [docs/project/roadmap.md](docs/project/roadmap.md)、[PRD](docs/architecture/prd.md)、[TDD](docs/architecture/tdd.md)。
 
 ## 文档
 
 | 文档 | 内容 |
 |---|---|
 | [docs/README.md](docs/README.md) | 文档索引与阅读路径 |
-| [docs/API.md](docs/API.md) | Wails 方法、事件、Gateway 与 MCP 协议 |
-| [docs/voice.md](docs/voice.md) | 本地语音架构、资源校验与隐私边界 |
+| [docs/reference/api.md](docs/reference/api.md) | Wails 方法、事件、Gateway 与 MCP 协议 |
+| [docs/guides/voice.md](docs/guides/voice.md) | 本地语音架构、资源校验与隐私边界 |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | 开发环境、代码规范、提交与 PR 流程 |
 | [SECURITY.md](SECURITY.md) | 漏洞报告与安全模型 |
 | [CHANGELOG.md](CHANGELOG.md) | 版本与重要变更记录 |
-| [docs/release.md](docs/release.md) | 版本一致性、质量门禁、发布构建与 GitHub Release 流程 |
-| [docs/VALIDATION.md](docs/VALIDATION.md) | 验证范围、命令与未覆盖项 |
+| [docs/guides/release.md](docs/guides/release.md) | 版本一致性、质量门禁、发布构建与 GitHub Release 流程 |
+| [docs/project/validation.md](docs/project/validation.md) | 验证范围、命令与未覆盖项 |
 | [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) | 第三方归属与许可说明 |
 
 ## 贡献与许可

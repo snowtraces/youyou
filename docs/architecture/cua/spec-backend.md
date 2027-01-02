@@ -1,6 +1,6 @@
 # Spec: cua-backend（纯 Go Windows 桌面原语与 UIA 后端）
 
-> 所属倡议：[CAPABILITY-MAP-cua.md](CAPABILITY-MAP-cua.md)
+> 所属倡议：[capability-map.md](capability-map.md)
 > 模块 ID：`cua-backend`
 > 依赖：`cua-policy`
 > 状态：**已批准**（2027-01-02）

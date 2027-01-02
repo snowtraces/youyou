@@ -92,7 +92,7 @@ import 生成的方法，不直接访问 SQLite 或 Go 内部包。
 
 `PENDING → PLANNING → RUNNING → {WAITING_APPROVAL, WAITING_INPUT, RETRYING, PAUSED, COMPLETED, FAILED, CANCELLED}`；
 `WAITING_APPROVAL/WAITING_INPUT/PAUSED → RUNNING` 或 `→ CANCELLED`。详细转移及恢复语义见
-[TDD.md](TDD.md) 5.2。
+[tdd.md](../architecture/tdd.md) 5.2。
 
 ### 2.4 记忆
 
@@ -171,7 +171,7 @@ asr_timeout_seconds, workspace_root（只读，启动时确定）, theme`。
 | `TranscribeAudio(audioBase64)` | base64 编码的 16-bit PCM WAV（mono/stereo、设备原始采样率、≤32 MiB）→ 本地文本 |
 
 语音识别独立于 Agent Runtime。SenseVoice 模型/运行库来源与 SHA-256 见
-[voice.md](voice.md)。录音不保存、不上传；识别结果只填入输入框，由用户修改后确认发送。
+[voice.md](../guides/voice.md)。录音不保存、不上传；识别结果只填入输入框，由用户修改后确认发送。
 
 ### 2.8 Agent 内置工具（调度、只读查询与网页搜索）
 

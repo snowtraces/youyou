@@ -1,6 +1,6 @@
 # Spec: cua-vision（模型网关多模态图片支持）
 
-> 所属倡议：[CAPABILITY-MAP-cua.md](CAPABILITY-MAP-cua.md)
+> 所属倡议：[capability-map.md](capability-map.md)
 > 模块 ID：`cua-vision`
 > 依赖：无（基础模块）
 > 状态：**已批准**（2027-01-02）

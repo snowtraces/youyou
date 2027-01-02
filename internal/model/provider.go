@@ -1,5 +1,5 @@
 // Package model implements the replaceable model gateway described in
-// docs/TDD.md section 4.4: a provider-agnostic chat contract, an
+// docs/architecture/tdd.md section 4.4: a provider-agnostic chat contract, an
 // OpenAI-compatible HTTP/SSE client and a policy-driven model router.
 //
 // The package performs no persistence. API keys are supplied by the caller,

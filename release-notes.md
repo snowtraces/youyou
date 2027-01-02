@@ -69,4 +69,4 @@
 产物为单个可执行文件，已嵌入桌面与 CLI 所需代码和前端资源；无需安装其他 exe。WebView2
 Runtime 由系统提供，SenseVoice 模型/运行库仅在用户触发语音准备时按需下载。
 
-完整变更见仓库 `CHANGELOG.md` 的 `0.2.0` 小节；发布构建与校验流程见 `docs/release.md`。
+完整变更见仓库 `CHANGELOG.md` 的 `0.2.0` 小节；发布构建与校验流程见 `docs/guides/release.md`。

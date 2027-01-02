@@ -7,9 +7,9 @@
 - **文档状态：** 设计基线，随 `main` 演进
 
 > 阅读说明：本文保留了早期架构方案、评估过程与后续规划，不等同于逐条已交付清单。当前可运行
-> 范围以 [README](../README.md) 和 [路线图](ROADMAP.md) 为准；数据库结构以 `migrations/*.sql`
+> 范围以 [README](../../README.md) 和 [路线图](../project/roadmap.md) 为准；数据库结构以 `migrations/*.sql`
 > 与 `internal/storage` 为准；Browser、UI Automation、Android、Provider 级模型路由等未实现能力
-> 在文中按规划理解。文档索引见 [docs/README.md](README.md)。
+> 在文中按规划理解。文档索引见 [docs/README.md](../README.md)。
 
 **修订记录：** V1.5（2026-12-30）新增会话级工作区绑定与任务级工作区快照，默认工作区改为 `~/.youyou/workspace/{会话 id}`；安全校验按任务工作区隔离；对话输入改为 Enter 发送、Shift+Enter 换行。V1.4（2026-12-30）产品更名为呦呦 / YOUYOU，模块路径、可执行文件 `YOUYOU.exe`、应用标识、事件通道 `youyou:event`、数据目录、数据库文件 `youyou.db` 与 Credential Manager 前缀更新；代码、配置与文件命名统一使用 `YOUYOU` / `youyou`；界面文案精简，只保留功能/状态/必要校验与风险提示。V1.3 优化审批、PowerShell 无窗口、工作区与调度工具；V1.2 合并为单 exe 多模式；V1.1 调整为 Wails 3 + React；V1.0 为初稿。
 
@@ -116,7 +116,7 @@ flowchart TB
 - SQLite：统一存储。
 - 外部 Agent：Codex、DSH 仍以独立子进程方式运行。
 
-单 exe 的 CLI 模式由 `internal/cli` 解析。0.1.0 的 Windows 发布构建使用 GUI 子系统，避免 Explorer 双击时先创建控制台导致黑窗闪现（见 [ADR-0004](ADR/0004-gui-subsystem-release.md)）；CLI 模式优先使用继承的管道/文件句柄，交互调用时再 `AttachConsole` 到父终端。PowerShell 脚本请通过管道或捕获获取输出，例如 `.\YOUYOU.exe version | Out-String`；开发构建仍使用 Console 子系统便于看日志。不要一开始就把 Worker 拆成多个微服务，模块边界清晰即可。
+单 exe 的 CLI 模式由 `internal/cli` 解析。0.1.0 的 Windows 发布构建使用 GUI 子系统，避免 Explorer 双击时先创建控制台导致黑窗闪现（见 [ADR-0004](../adr/0004-gui-subsystem-release.md)）；CLI 模式优先使用继承的管道/文件句柄，交互调用时再 `AttachConsole` 到父终端。PowerShell 脚本请通过管道或捕获获取输出，例如 `.\YOUYOU.exe version | Out-String`；开发构建仍使用 Console 子系统便于看日志。不要一开始就把 Worker 拆成多个微服务，模块边界清晰即可。
 
 ### 2.2 进程关系
 
@@ -1106,11 +1106,15 @@ youyou/
 ├── migrations/
 ├── scripts/                     # build/test 脚本
 ├── docs/
-│   ├── PRD.md
-│   ├── TDD.md
-│   ├── API.md
-│   ├── voice.md
-│   └── ADR/
+│   ├── README.md
+│   ├── adr/
+│   ├── architecture/
+│   │   ├── prd.md
+│   │   ├── tdd.md
+│   │   └── cua/
+│   ├── guides/
+│   ├── reference/
+│   └── project/
 │
 ├── build/                       # Wails 3 图标、Windows 资源与打包配置
 └── go.mod
@@ -1247,11 +1251,11 @@ youyou/
 
 ## 17. 架构决策记录（ADR）
 
-已接受、可独立追溯的决策放在 [`docs/ADR/`](ADR/README.md)：
+已接受、可独立追溯的决策放在 [`docs/adr/`](../adr/README.md)：
 
-- [ADR-0001：Wails 3 + React](ADR/0001-wails3-react.md)
-- [ADR-0002：SQLite 条件状态转换驱动的持久化任务运行时](ADR/0002-durable-task-runtime.md)
-- [ADR-0003：单可执行文件多模式](ADR/0003-single-executable-modes.md)
+- [ADR-0001：Wails 3 + React](../adr/0001-wails3-react.md)
+- [ADR-0002：SQLite 条件状态转换驱动的持久化任务运行时](../adr/0002-durable-task-runtime.md)
+- [ADR-0003：单可执行文件多模式](../adr/0003-single-executable-modes.md)
 
 “任务作为执行核心”“不采用微服务”“PC 作为唯一 Runtime”“Codex/DSH 外部进程化”等早期原则
 保留在本文架构原则与 ADR-0002/0003 中，不再保留未落盘的重复编号清单。

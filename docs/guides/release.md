@@ -22,7 +22,7 @@
 | `build/windows/info.json` | `fixed.file_version`、`fixed.product_version`、`0409.FileVersion`、`0409.ProductVersion`（Windows exe 属性页资源） |
 | `build/windows/Taskfile.yml` | 生产与开发 `BUILD_FLAGS` 内的 `-X ...internal/app.Version` 注入 |
 | `frontend/package.json`、`frontend/package-lock.json`、`frontend/src/api/mockSeed.ts` | 前端包版本与 Mock 健康状态版本 |
-| `README.md`、`SECURITY.md`、`docs/API.md`、`docs/PRD.md`、`docs/ROADMAP.md`、`docs/VALIDATION.md` | 当前版本、支持版本与验证记录 |
+| `README.md`、`SECURITY.md`、`docs/reference/api.md`、`docs/architecture/prd.md`、`docs/project/roadmap.md`、`docs/project/validation.md` | 当前版本、支持版本与验证记录 |
 | `CHANGELOG.md` | 顶部定稿版本小节 `## [0.1.0] - YYYY-MM-DD` |
 | `release-notes.md` | 面向用户的 GitHub Release 说明，从 CHANGELOG 对应小节整理 |
 
@@ -48,7 +48,7 @@ pwsh -ExecutionPolicy Bypass -File .\scripts\build-release.ps1 -Version 0.1.0
    与 `0.1.0` 一致，读取 PE 头确认 `Subsystem=2`（GUI），最后打印文件大小与 SHA-256。
 
 > **GUI 子系统与 CLI：** Windows 发布版必须保持 GUI 子系统（`-H windowsgui`，PE `Subsystem=2`），
-> 避免 Explorer 双击时先创建控制台而造成黑窗闪现（见 [ADR-0004](ADR/0004-gui-subsystem-release.md)）。
+> 避免 Explorer 双击时先创建控制台而造成黑窗闪现（见 [ADR-0004](../adr/0004-gui-subsystem-release.md)）。
 > 同一个 exe 的 `agent`/`backup`/`restore`/`integrity`/`help`/`version` 仍可用：CLI 会在管道或
 > 重定向时沿用继承句柄，交互终端下会 `AttachConsole` 到父控制台。PowerShell 脚本取输出请用
 > 管道（例如 `YOUYOU.exe version | Out-String`、`YOUYOU.exe integrity | Out-File result.txt`），
@@ -85,7 +85,7 @@ pwsh -ExecutionPolicy Bypass -File .\scripts\build-release.ps1 -Version 0.1.0
 
 ## 5. 提交、打标签与推送
 
-发布提交前按 [CONTRIBUTING.md](../CONTRIBUTING.md) 与提交前审查要求确认变更；`main` 上的
+发布提交前按 [CONTRIBUTING.md](../../CONTRIBUTING.md) 与提交前审查要求确认变更；`main` 上的
 版本提交必须包含版本/文档/发布说明与审查报告。构建产物不提交。
 
 ```powershell

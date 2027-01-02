@@ -1,6 +1,6 @@
 # Spec: cua-tools（统一 Computer Use 工具契约）
 
-> 所属倡议：[CAPABILITY-MAP-cua.md](CAPABILITY-MAP-cua.md)
+> 所属倡议：[capability-map.md](capability-map.md)
 > 模块 ID：`cua-tools`
 > 依赖：`cua-policy`, `cua-backend`
 > 状态：**已批准**（2027-01-02）

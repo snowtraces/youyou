@@ -1,6 +1,6 @@
 # Spec: cua-runtime（任务闭环、视觉复核与前端授权交互）
 
-> 所属倡议：[CAPABILITY-MAP-cua.md](CAPABILITY-MAP-cua.md)
+> 所属倡议：[capability-map.md](capability-map.md)
 > 模块 ID：`cua-runtime`
 > 依赖：`cua-vision`, `cua-tools`
 > 状态：**已批准**（2027-01-02）
