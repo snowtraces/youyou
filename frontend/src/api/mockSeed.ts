@@ -1,6 +1,8 @@
 import {
   ApprovalStatus,
+  CUAPermissionMode,
   MemoryType,
+  PermissionMode,
   RiskLevel,
   ScheduleType,
   StepStatus,
@@ -1092,6 +1094,8 @@ export function createSeedState(now = Date.now()): MockState {
 
   const settings: AppSettings = {
     allowed_directories: ["D:\\Workbench", "D:\\Workbench\\notes", "D:\\Workbench\\release"],
+    permission_mode: PermissionMode.PermissionModeL2,
+    cua_permission_mode: CUAPermissionMode.CUAPermissionConversation,
     auto_approve_l2: true,
     max_concurrent_tasks: 2,
     max_task_steps: 20,

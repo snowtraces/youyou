@@ -18,13 +18,17 @@ import {
   Wifi,
   X,
 } from "lucide-react";
-import type {
-  AppSettings,
-  DetectedProxy,
-  ModelConfig,
-  ModelConfigInput,
-  SettingsTab,
-  VoiceStatus,
+import {
+  CUA_PERMISSION_MODE_OPTIONS,
+  CUAPermissionMode,
+  PERMISSION_MODE_OPTIONS,
+  PermissionMode,
+  type AppSettings,
+  type DetectedProxy,
+  type ModelConfig,
+  type ModelConfigInput,
+  type SettingsTab,
+  type VoiceStatus,
 } from "../api/types";
 import { api } from "../api/client";
 import {
@@ -607,7 +611,7 @@ function SecurityPanel() {
   const [formError, setFormError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [confirmAutoOpen, setConfirmAutoOpen] = useState(false);
+  const [confirmFullOpen, setConfirmFullOpen] = useState<null | "normal" | "cua">(null);
 
   useEffect(() => {
     if (!draft && settings) setDraft(cloneSettings(settings));
@@ -616,6 +620,11 @@ function SecurityPanel() {
   if (!draft) {
     return <InlineNotice tone="info">正在加载设置…</InlineNotice>;
   }
+
+  const permissionMode: PermissionMode =
+    draft.permission_mode || (draft.auto_approve_l2 ? PermissionMode.PermissionModeL2 : PermissionMode.PermissionModeL1);
+  const cuaPermissionMode: CUAPermissionMode =
+    draft.cua_permission_mode || CUAPermissionMode.CUAPermissionConversation;
 
   const memoryAutoEnabled = draft.memory_auto_consolidate !== false;
   const normalize = (value: string) => value.trim().replace(/[\\/]+$/, "");
@@ -657,12 +666,24 @@ function SecurityPanel() {
     );
   };
 
-  const handleAutoToggle = (next: boolean) => {
-    if (next) {
-      setConfirmAutoOpen(true);
-    } else {
-      updateDraft("auto_approve_l2", false);
+  const selectPermissionMode = (next: PermissionMode) => {
+    if (next === PermissionMode.PermissionModeFull && permissionMode !== PermissionMode.PermissionModeFull) {
+      setConfirmFullOpen("normal");
+      return;
     }
+    setDraft((prev) =>
+      prev ? { ...prev, permission_mode: next, auto_approve_l2: next !== PermissionMode.PermissionModeL1 } : prev,
+    );
+    setFormError(null);
+    setSaveError(null);
+  };
+
+  const selectCUAPermissionMode = (next: CUAPermissionMode) => {
+    if (next === CUAPermissionMode.CUAPermissionFull && cuaPermissionMode !== CUAPermissionMode.CUAPermissionFull) {
+      setConfirmFullOpen("cua");
+      return;
+    }
+    updateDraft("cua_permission_mode", next);
   };
 
   const save = async () => {
@@ -769,19 +790,68 @@ function SecurityPanel() {
         {dirError && <p className="field-error" id="directory-add-error" role="alert">{dirError}</p>}
       </div>
 
-      <div className={cx("settings-card", draft.auto_approve_l2 && "settings-card--danger")}>
-        <div className="danger-switch-row">
-          <div>
-            <h3>自动通过普通 L2 操作</h3>
-            <p className="card-copy">开启后，普通本地写入、构建与常规 PowerShell 命令将跳过逐次审批；L3 / L4 仍需审批。</p>
-          </div>
-          <Switch
-            checked={draft.auto_approve_l2}
-            onChange={handleAutoToggle}
-            label="自动通过 L2 操作"
-          />
+      <div className={cx("settings-card", permissionMode === PermissionMode.PermissionModeFull && "settings-card--danger")}>
+        <div>
+          <h3>普通工具权限</h3>
+          <p className="card-copy">选择自动放行的风险等级（L1 ~ L4），或切换为完全权限（不限制目录范围）。高危系统命令在任何模式下均强制逐次审批。</p>
         </div>
-        {draft.auto_approve_l2 && <InlineNotice tone="warning" title="已开启自动通过 L2" />}
+        <div className="reason-options" role="radiogroup" aria-label="普通工具权限" style={{ marginTop: 12 }}>
+          {PERMISSION_MODE_OPTIONS.map((option) => {
+            const active = permissionMode === option.value;
+            return (
+              <button
+                key={option.value}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                className={cx("reason-option", active && "is-selected")}
+                onClick={() => selectPermissionMode(option.value)}
+              >
+                {option.label}
+              </button>
+            );
+          })}
+        </div>
+        <p className="field-hint" style={{ marginTop: 8 }}>
+          {PERMISSION_MODE_OPTIONS.find((item) => item.value === permissionMode)?.description}
+        </p>
+        {permissionMode === PermissionMode.PermissionModeFull && (
+          <InlineNotice tone="warning" title="已选择完全权限（保存后生效）">
+            普通工具将放行 L1~L4 且不限制目录范围；高危系统命令（格式化、关闭安全防护、凭据访问等）仍强制逐次审批。
+          </InlineNotice>
+        )}
+      </div>
+
+      <div className={cx("settings-card", cuaPermissionMode === CUAPermissionMode.CUAPermissionFull && "settings-card--danger")}>
+        <div>
+          <h3>CUA 权限（桌面操控 &amp; 浏览器 / Node）</h3>
+          <p className="card-copy">统一管理 <code>computer.*</code>、<code>browser.*</code> 与 <code>browser.evaluate</code> 的授权策略。</p>
+        </div>
+        <div className="reason-options" role="radiogroup" aria-label="CUA 权限" style={{ marginTop: 12 }}>
+          {CUA_PERMISSION_MODE_OPTIONS.map((option) => {
+            const active = cuaPermissionMode === option.value;
+            return (
+              <button
+                key={option.value}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                className={cx("reason-option", active && "is-selected")}
+                onClick={() => selectCUAPermissionMode(option.value)}
+              >
+                {option.label}
+              </button>
+            );
+          })}
+        </div>
+        <p className="field-hint" style={{ marginTop: 8 }}>
+          {CUA_PERMISSION_MODE_OPTIONS.find((item) => item.value === cuaPermissionMode)?.description}
+        </p>
+        {cuaPermissionMode === CUAPermissionMode.CUAPermissionFull && (
+          <InlineNotice tone="warning" title="已选择 CUA 完全权限（保存后生效）">
+            桌面与浏览器常规操作（含 <code>browser.evaluate</code>）将跳过审批；全局急停及敏感目标硬阻断（安全桌面/提权窗口/密码框/系统安全快捷键）依然生效。
+          </InlineNotice>
+        )}
       </div>
 
       <div className="settings-card">
@@ -844,21 +914,41 @@ function SecurityPanel() {
       </div>
 
       <ConfirmDialog
-        open={confirmAutoOpen}
-        onClose={() => setConfirmAutoOpen(false)}
+        open={confirmFullOpen !== null}
+        onClose={() => setConfirmFullOpen(null)}
         onConfirm={() => {
-          updateDraft("auto_approve_l2", true);
-          setConfirmAutoOpen(false);
+          if (confirmFullOpen === "normal") {
+            setDraft((prev) =>
+              prev ? { ...prev, permission_mode: PermissionMode.PermissionModeFull, auto_approve_l2: true } : prev,
+            );
+          } else if (confirmFullOpen === "cua") {
+            updateDraft("cua_permission_mode", CUAPermissionMode.CUAPermissionFull);
+          }
+          setConfirmFullOpen(null);
         }}
-        title="启用自动通过 L2 操作？"
-        description="普通本地写入、构建与常规 PowerShell 命令将跳过逐次审批。"
+        title={confirmFullOpen === "cua" ? "启用 CUA 完全权限？" : "启用普通工具完全权限？"}
+        description={
+          confirmFullOpen === "cua"
+            ? "桌面与浏览器常规操作（含 browser.evaluate）将跳过审批。"
+            : "普通工具将放行 L1~L4，且不再限制工作区/授权目录范围。"
+        }
         confirmLabel="启用"
         cancelLabel="取消"
       >
         <ul className="confirm-list">
-          <li>任务可以自动写入授权目录中的文件、覆盖草稿或运行普通本地命令。</li>
-          <li>L3 / L4 操作仍需逐次审批。</li>
-          <li>保存安全设置后生效。</li>
+          {confirmFullOpen === "cua" ? (
+            <>
+              <li>全局急停开关仍然随时可阻止所有 CUA 写操作。</li>
+              <li>安全桌面、提权窗口、密码输入框及系统安全快捷键仍被硬阻断。</li>
+              <li>保存安全设置后生效。</li>
+            </>
+          ) : (
+            <>
+              <li>任务可读写工作区及额外授权目录之外的普通路径。</li>
+              <li>高危系统命令（格式化、关闭防护、凭据访问等）仍强制逐次审批。</li>
+              <li>保存安全设置后生效。</li>
+            </>
+          )}
         </ul>
       </ConfirmDialog>
 

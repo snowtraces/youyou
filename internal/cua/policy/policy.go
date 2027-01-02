@@ -127,6 +127,7 @@ var ErrEmergencyStop = errors.New("Computer Use 急停已激活，已阻止操�
 var ErrTaskIDRequired = errors.New("缺少任务 ID，拒绝执行 Computer Use 写操作")
 
 type taskIDContextKey struct{}
+type scopeIDContextKey struct{}
 
 // WithTaskID binds a task ID to ctx for Computer Use policy checks.
 func WithTaskID(ctx context.Context, taskID string) context.Context {
@@ -145,22 +146,70 @@ func TaskIDFromContext(ctx context.Context) string {
 	return strings.TrimSpace(id)
 }
 
-// Gate coordinates one-time app grants, sensitive target blocking, emergency
-// stop controls, and audit hooks. It is safe for concurrent use.
+// WithScopeID binds a conversation-scoped authorization key (falling back to
+// task ID when a task has no conversation) for CUA grants.
+func WithScopeID(ctx context.Context, scopeID string) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, scopeIDContextKey{}, strings.TrimSpace(scopeID))
+}
+
+// ScopeIDFromContext extracts the authorization scope ID bound by WithScopeID,
+// falling back to TaskIDFromContext when unset.
+func ScopeIDFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	if id, _ := ctx.Value(scopeIDContextKey{}).(string); strings.TrimSpace(id) != "" {
+		return strings.TrimSpace(id)
+	}
+	return TaskIDFromContext(ctx)
+}
+
+// Gate coordinates conversation-scoped app grants, CUA permission mode
+// (conversation vs full), sensitive target blocking, emergency stop controls,
+// and audit hooks. It is safe for concurrent use.
 type Gate struct {
 	grants *GrantStore
 
 	mu    sync.RWMutex
+	mode  types.CUAPermissionMode
 	estop EmergencyState
 	hooks Hooks
 }
 
-// NewGate constructs a Gate with a fresh task-scoped GrantStore.
+// NewGate constructs a Gate with a fresh GrantStore in conversation mode.
 func NewGate(hooks Hooks) *Gate {
 	return &Gate{
 		grants: NewGrantStore(),
+		mode:   types.CUAPermissionConversation,
 		hooks:  hooks,
 	}
+}
+
+// SetMode sets the shared CUA permission mode (conversation or full).
+func (g *Gate) SetMode(mode types.CUAPermissionMode) {
+	switch strings.ToLower(strings.TrimSpace(string(mode))) {
+	case string(types.CUAPermissionFull):
+		mode = types.CUAPermissionFull
+	default:
+		mode = types.CUAPermissionConversation
+	}
+	g.mu.Lock()
+	g.mode = mode
+	g.mu.Unlock()
+}
+
+// Mode returns the current CUA permission mode.
+func (g *Gate) Mode() types.CUAPermissionMode {
+	g.mu.RLock()
+	mode := g.mode
+	g.mu.RUnlock()
+	if mode == "" {
+		return types.CUAPermissionConversation
+	}
+	return mode
 }
 
 // SetHooks replaces the lifecycle audit hooks.
@@ -229,7 +278,7 @@ func (g *Gate) Prepare(ctx context.Context, op Operation) Decision {
 
 func (g *Gate) check(phase string, ctx context.Context, op Operation) Decision {
 	if strings.TrimSpace(op.TaskID) == "" {
-		op.TaskID = TaskIDFromContext(ctx)
+		op.TaskID = ScopeIDFromContext(ctx)
 	}
 	if op.RequestedAt.IsZero() {
 		op.RequestedAt = time.Now().UTC()
@@ -237,10 +286,14 @@ func (g *Gate) check(phase string, ctx context.Context, op Operation) Decision {
 
 	g.mu.RLock()
 	estop := g.estop
+	mode := g.mode
 	hooks := g.hooks
 	g.mu.RUnlock()
+	if mode == "" {
+		mode = types.CUAPermissionConversation
+	}
 
-	decision := g.evaluate(op, estop)
+	decision := g.evaluate(op, estop, mode)
 	event := buildAuditEvent(phase, op, decision)
 
 	switch phase {
@@ -256,7 +309,7 @@ func (g *Gate) check(phase string, ctx context.Context, op Operation) Decision {
 	return decision
 }
 
-func (g *Gate) evaluate(op Operation, estop EmergencyState) Decision {
+func (g *Gate) evaluate(op Operation, estop EmergencyState, mode types.CUAPermissionMode) Decision {
 	isWrite := op.Kind.IsWrite()
 	scope, _ := normalizeGrantKey(op.TaskID, op.Target)
 
@@ -318,38 +371,52 @@ func (g *Gate) evaluate(op Operation, estop EmergencyState) Decision {
 		}
 	}
 
-	// 5. Key combination classification overrides app grants for risky keys.
+	// 5. Key combination classification overrides app grants for hard-deny combos.
 	if op.Kind == OpKeyCombo {
 		if action, risk, rule, reason, hit := classifyKeyCombo(op.Keys); hit {
-			return Decision{
-				Action:     action,
-				Risk:       risk,
-				Rule:       rule,
-				Reason:     reason,
-				GrantScope: scope,
-				Redacted:   shouldRedactText(op),
+			if action == ActionDeny || mode != types.CUAPermissionFull {
+				return Decision{
+					Action:     action,
+					Risk:       risk,
+					Rule:       rule,
+					Reason:     reason,
+					GrantScope: scope,
+					Redacted:   shouldRedactText(op),
+				}
 			}
 		}
 	}
 
-	// 6. Check task-scoped one-time app grant.
-	if scope != "" && g.grants.Has(op.TaskID, op.Target) {
+	// 6. Full CUA permission skips normal write approvals.
+	if mode == types.CUAPermissionFull {
 		return Decision{
 			Action:     ActionAllow,
 			Risk:       types.RiskL2,
-			Rule:       "cua.grant.hit",
-			Reason:     fmt.Sprintf("命中任务内应用一次性授权（%s）", displayTargetName(op.Target)),
+			Rule:       "cua.mode.full",
+			Reason:     fmt.Sprintf("CUA 完全权限模式自动放行（%s）", displayTargetName(op.Target)),
 			GrantScope: scope,
 			Redacted:   shouldRedactText(op),
 		}
 	}
 
-	// 7. First write operation against an ungranted app requires one-time approval.
+	// 7. Check conversation-scoped app grant.
+	if scope != "" && g.grants.Has(op.TaskID, op.Target) {
+		return Decision{
+			Action:     ActionAllow,
+			Risk:       types.RiskL2,
+			Rule:       "cua.grant.hit",
+			Reason:     fmt.Sprintf("命中对话级应用授权（%s）", displayTargetName(op.Target)),
+			GrantScope: scope,
+			Redacted:   shouldRedactText(op),
+		}
+	}
+
+	// 8. First write operation against an ungranted app requires conversation approval.
 	return Decision{
 		Action:     ActionRequireApproval,
 		Risk:       types.RiskL2,
 		Rule:       "cua.grant.required",
-		Reason:     fmt.Sprintf("首次操作应用 %s，需授予本任务一次性操作权限", displayTargetName(op.Target)),
+		Reason:     fmt.Sprintf("首次操作应用 %s，需授予当前对话操作权限", displayTargetName(op.Target)),
 		GrantScope: scope,
 		Redacted:   shouldRedactText(op),
 	}

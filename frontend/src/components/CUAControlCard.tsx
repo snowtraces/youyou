@@ -11,15 +11,19 @@ export function CUAControlCard() {
   const [enabled, setEnabled] = useState(false);
   const [estopActive, setEstopActive] = useState(false);
   const [estopReason, setEstopReason] = useState("");
+  const [mode, setMode] = useState<string>("conversation");
   const [grants, setGrants] = useState<Array<{ scope: string; task_id: string; process_name: string; window_title?: string }>>([]);
+  const [browserGrants, setBrowserGrants] = useState<Array<{ scope: string; task_id: string; endpoint?: string; url?: string }>>([]);
 
   const refresh = useCallback(async () => {
     try {
       const status = await api.GetCUAStatus();
       setEnabled(Boolean(status.enabled));
+      setMode(status.mode ?? "conversation");
       setEstopActive(Boolean(status.emergency_stop?.active));
       setEstopReason(status.emergency_stop?.reason ?? "");
       setGrants(Array.isArray(status.grants) ? status.grants : []);
+      setBrowserGrants(Array.isArray(status.browser_grants) ? status.browser_grants : []);
     } catch {
       // Non-fatal in settings view
     } finally {
@@ -51,11 +55,11 @@ export function CUAControlCard() {
     }
   };
 
-  const revoke = async (taskID: string, scope: string) => {
+  const revoke = async (scopeID: string, scope: string) => {
     setBusy(true);
     try {
-      await api.RevokeCUAGrant(taskID, scope);
-      toast("success", "已撤销该任务的应用一次性授权。");
+      await api.RevokeCUAGrant(scopeID, scope);
+      toast("success", "已撤销该对话的 CUA 授权。");
       await refresh();
     } catch (caught) {
       toast("error", errorMessage(caught));
@@ -63,6 +67,8 @@ export function CUAControlCard() {
       setBusy(false);
     }
   };
+
+  const totalGrants = grants.length + browserGrants.length;
 
   return (
     <div className="panel" style={{ marginTop: 16 }}>
@@ -74,6 +80,7 @@ export function CUAControlCard() {
           </p>
         </div>
         <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          <Badge tone={mode === "full" ? "warning" : "neutral"}>{mode === "full" ? "完全权限" : "对话级审批"}</Badge>
           <Badge tone={enabled ? "info" : "neutral"}>{enabled ? "工具已启用" : "默认已关闭"}</Badge>
           <Button
             variant={estopActive ? "primary" : "danger"}
@@ -92,14 +99,16 @@ export function CUAControlCard() {
       )}
 
       <div style={{ marginTop: 12 }}>
-        <strong style={{ fontSize: 13 }}>当前任务级应用一次性授权（{grants.length}）</strong>
-        {grants.length === 0 ? (
-          <p className="muted" style={{ marginTop: 6 }}>暂无活跃授权。任务结束后授权会自动失效。</p>
+        <strong style={{ fontSize: 13 }}>当前对话级授权（{totalGrants}）</strong>
+        {totalGrants === 0 ? (
+          <p className="muted" style={{ marginTop: 6 }}>
+            暂无活跃授权。在「对话级审批」模式下，桌面应用、浏览器站点及 browser.evaluate 授权在当前对话内持久生效，删除对话或手动撤销时失效。
+          </p>
         ) : (
           <div style={{ display: "grid", gap: 8, marginTop: 8 }}>
             {grants.map((grant) => (
               <div
-                key={grant.scope}
+                key={`desktop:${grant.task_id}:${grant.scope}`}
                 style={{
                   display: "flex",
                   justifyContent: "space-between",
@@ -110,9 +119,32 @@ export function CUAControlCard() {
                 }}
               >
                 <div>
+                  <Badge tone="neutral">桌面</Badge>{" "}
                   <code>{grant.process_name}</code>
                   {grant.window_title && <span className="muted"> · {grant.window_title}</span>}
-                  <div className="muted" style={{ fontSize: 12 }}>任务 ID：{grant.task_id}</div>
+                  <div className="muted" style={{ fontSize: 12 }}>对话 / 作用域 ID：{grant.task_id}</div>
+                </div>
+                <Button variant="secondary" disabled={busy} onClick={() => void revoke(grant.task_id, grant.scope)}>
+                  撤销授权
+                </Button>
+              </div>
+            ))}
+            {browserGrants.map((grant) => (
+              <div
+                key={`browser:${grant.task_id}:${grant.scope}`}
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  padding: "8px 12px",
+                  borderRadius: 8,
+                  border: "1px solid var(--border)",
+                }}
+              >
+                <div>
+                  <Badge tone="info">浏览器/Node</Badge>{" "}
+                  <code>{grant.url || grant.endpoint || grant.scope}</code>
+                  <div className="muted" style={{ fontSize: 12 }}>对话 / 作用域 ID：{grant.task_id}</div>
                 </div>
                 <Button variant="secondary" disabled={busy} onClick={() => void revoke(grant.task_id, grant.scope)}>
                   撤销授权

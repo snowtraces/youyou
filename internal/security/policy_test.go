@@ -179,8 +179,8 @@ func TestCommandClassificationElevatesRiskAndDeniesCatastrophicCommands(t *testi
 		{"Remove-Item .\\build -Recurse", ActionRequireApproval, types.RiskL3},
 		{"git push origin main", ActionRequireApproval, types.RiskL4},
 		{"npm publish", ActionRequireApproval, types.RiskL4},
-		{"format C:", ActionDeny, types.RiskL4},
-		{"shutdown /s /t 0", ActionDeny, types.RiskL4},
+		{"format C:", ActionRequireApproval, types.RiskL4},
+		{"shutdown /s /t 0", ActionRequireApproval, types.RiskL4},
 	}
 	for _, tc := range cases {
 		d := evaluateJSON(t, s, "powershell.run", types.RiskL2, map[string]any{"command": tc.command, "working_dir": root})
@@ -208,8 +208,8 @@ func TestAutoApprovedShellStillBlocksCredentialsAndElevatesSystemChanges(t *test
 	credentialRead := evaluateJSON(t, s, "powershell.run", types.RiskL2, map[string]any{
 		"command": `Get-Content "$env:USERPROFILE\.ssh\id_rsa"`, "working_dir": root,
 	})
-	if credentialRead.Action != ActionDeny {
-		t.Fatalf("credential path must be denied even with AutoApproveL2: %+v", credentialRead)
+	if credentialRead.Action != ActionRequireApproval || credentialRead.Risk != types.RiskL4 {
+		t.Fatalf("credential command must force L4 approval even with AutoApproveL2: %+v", credentialRead)
 	}
 	for _, command := range []string{
 		`Register-ScheduledTask -TaskName YOUYOU -Action $a -Trigger $t`,
@@ -236,5 +236,50 @@ func TestMissingFileInsideWorkspaceUsesPathNotFoundRule(t *testing.T) {
 	missingOutside := evaluateJSON(t, s, "filesystem.read", types.RiskL0, map[string]any{"path": filepath.Join(filepath.Dir(root), "outside-missing.html")})
 	if missingOutside.Action != ActionDeny || missingOutside.Rule != "path.scope" {
 		t.Fatalf("missing file outside workspace must still use path.scope, got %+v", missingOutside)
+	}
+}
+
+func TestPermissionModesAndFullUnrestrictedDirectory(t *testing.T) {
+	s, root := testService(t)
+	outsideDir := t.TempDir()
+	outsideFile := filepath.Join(outsideDir, "outside.txt")
+	if err := os.WriteFile(outsideFile, []byte("ok"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// L3 allows L3 delete but still asks for L4.
+	if err := s.UpdatePolicy(Policy{Workspace: root, AllowedDirectories: []string{root}, PermissionMode: types.PermissionModeL3}); err != nil {
+		t.Fatal(err)
+	}
+	if d := evaluateJSON(t, s, "filesystem.delete", types.RiskL3, map[string]any{"path": outsideFile}); d.Action != ActionDeny {
+		t.Fatalf("L3 must still restrict directory scope, got %+v", d)
+	}
+	if d := evaluateJSON(t, s, "powershell.run", types.RiskL2, map[string]any{"command": "Remove-Item .\\tmp -Recurse", "working_dir": root}); d.Action != ActionAllow {
+		t.Fatalf("L3 should allow L3 command, got %+v", d)
+	}
+	if d := evaluateJSON(t, s, "powershell.run", types.RiskL2, map[string]any{"command": "git push origin main", "working_dir": root}); d.Action != ActionRequireApproval {
+		t.Fatalf("L3 should still require approval for L4 command, got %+v", d)
+	}
+
+	// Full allows outside directories and L4 commands, yet still forces approval for high-risk commands.
+	if err := s.UpdatePolicy(Policy{Workspace: root, PermissionMode: types.PermissionModeFull}); err != nil {
+		t.Fatal(err)
+	}
+	if d := evaluateJSON(t, s, "filesystem.read", types.RiskL0, map[string]any{"path": outsideFile}); d.Action != ActionAllow {
+		t.Fatalf("full mode must lift directory restriction, got %+v", d)
+	}
+	if d := evaluateJSON(t, s, "powershell.run", types.RiskL2, map[string]any{"command": "git push origin main", "working_dir": outsideDir}); d.Action != ActionAllow {
+		t.Fatalf("full mode should allow normal L4 command, got %+v", d)
+	}
+	if d := evaluateJSON(t, s, "powershell.run", types.RiskL2, map[string]any{"command": "format C:", "working_dir": root}); d.Action != ActionRequireApproval || d.Risk != types.RiskL4 {
+		t.Fatalf("full mode must still force approval for high-risk command, got %+v", d)
+	}
+
+	// CUA tools delegate exclusively to the CUA gate.
+	if d := evaluateJSON(t, s, "computer.click", types.RiskL2, map[string]any{}); d.Action != ActionAllow || d.Rule != "cua.delegated" {
+		t.Fatalf("computer.* should delegate to CUA gate, got %+v", d)
+	}
+	if d := evaluateJSON(t, s, "browser.evaluate", types.RiskL3, map[string]any{}); d.Action != ActionAllow || d.Rule != "cua.delegated" {
+		t.Fatalf("browser.* should delegate to CUA gate, got %+v", d)
 	}
 }

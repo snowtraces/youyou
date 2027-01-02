@@ -30,20 +30,35 @@ type Service struct {
 	store         *storage.Store
 	security      *security.Service
 	workspaceRoot string
+	onCUAMode     func(mode types.CUAPermissionMode)
 }
 
 func NewService(store *storage.Store, sec *security.Service, workspaceRoot string) *Service {
 	return &Service{store: store, security: sec, workspaceRoot: workspaceRoot}
 }
 
+// SetCUAModeHandler registers a callback invoked whenever settings update
+// cua_permission_mode so the shared CUA/browser gate stays in sync.
+func (s *Service) SetCUAModeHandler(fn func(mode types.CUAPermissionMode)) {
+	s.onCUAMode = fn
+}
+
 func (s *Service) Defaults() types.AppSettings {
 	memoryAuto := true
 	return types.AppSettings{
 		// L2 covers ordinary local writes/builds within the user's workspace.
-		// L3/L4 (delete/install/deploy/external send) still require explicit
-		// approval; AutoApproveL2 can be disabled in Settings to review every L2.
-		AllowedDirectories: []string{}, AutoApproveL2: true, MaxConcurrentTasks: 2, MaxTaskSteps: 20,
-		ASRProvider: "sensevoice", ASRTimeoutSeconds: 120, WorkspaceRoot: s.workspaceRoot, Theme: "dark",
+		// L3/L4 require approval unless permission_mode is raised; high-risk
+		// commands always require explicit approval.
+		AllowedDirectories: []string{},
+		PermissionMode:     types.PermissionModeL2,
+		CUAPermissionMode:  types.CUAPermissionConversation,
+		AutoApproveL2:      true,
+		MaxConcurrentTasks: 2,
+		MaxTaskSteps:       20,
+		ASRProvider:        "sensevoice",
+		ASRTimeoutSeconds:  120,
+		WorkspaceRoot:      s.workspaceRoot,
+		Theme:              "dark",
 		MemoryAutoConsolidate: &memoryAuto,
 	}
 }
@@ -79,6 +94,9 @@ func (s *Service) Get() (types.AppSettings, error) {
 	if settings.Theme == "" {
 		settings.Theme = "dark"
 	}
+	settings.PermissionMode = security.NormalizePermissionMode(settings.PermissionMode, settings.AutoApproveL2)
+	settings.AutoApproveL2 = security.PermissionModeAllowsRisk(settings.PermissionMode, types.RiskL2)
+	settings.CUAPermissionMode = normalizeCUAPermissionMode(settings.CUAPermissionMode)
 	// The workspace root is derived at startup, never trusted from an older
 	// stored settings snapshot. Conversations bind their own folders below it or
 	// select another existing folder.
@@ -203,6 +221,15 @@ func validateProxy(raw string) (string, error) {
 	}
 }
 
+func normalizeCUAPermissionMode(mode types.CUAPermissionMode) types.CUAPermissionMode {
+	switch strings.ToLower(strings.TrimSpace(string(mode))) {
+	case string(types.CUAPermissionFull):
+		return types.CUAPermissionFull
+	default:
+		return types.CUAPermissionConversation
+	}
+}
+
 func (s *Service) Update(input types.AppSettings) (types.AppSettings, error) {
 	input.AllowedDirectories = append([]string(nil), input.AllowedDirectories...)
 	if input.MemoryAutoConsolidate == nil {
@@ -236,10 +263,19 @@ func (s *Service) Update(input types.AppSettings) (types.AppSettings, error) {
 	if err := validateASR(input); err != nil {
 		return types.AppSettings{}, err
 	}
+	input.PermissionMode = security.NormalizePermissionMode(input.PermissionMode, input.AutoApproveL2)
+	input.AutoApproveL2 = security.PermissionModeAllowsRisk(input.PermissionMode, types.RiskL2)
+	input.CUAPermissionMode = normalizeCUAPermissionMode(input.CUAPermissionMode)
 	if err := s.security.UpdatePolicy(security.Policy{
-		Workspace: s.workspaceRoot, AllowedDirectories: directories, AutoApproveL2: input.AutoApproveL2,
+		Workspace:          s.workspaceRoot,
+		AllowedDirectories: directories,
+		PermissionMode:     input.PermissionMode,
+		AutoApproveL2:      input.AutoApproveL2,
 	}); err != nil {
 		return types.AppSettings{}, err
+	}
+	if s.onCUAMode != nil {
+		s.onCUAMode(input.CUAPermissionMode)
 	}
 	if err := s.store.SetSetting(storageKey, input); err != nil {
 		return types.AppSettings{}, err

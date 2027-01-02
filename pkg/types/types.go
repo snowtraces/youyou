@@ -519,10 +519,35 @@ type Notification struct {
 	CreatedAt int64  `json:"created_at"`
 }
 
+// PermissionMode controls auto-approval level and directory scoping for
+// non-CUA tools. High-risk commands always require explicit approval.
+type PermissionMode string
+
+const (
+	PermissionModeL1   PermissionMode = "l1"
+	PermissionModeL2   PermissionMode = "l2"
+	PermissionModeL3   PermissionMode = "l3"
+	PermissionModeL4   PermissionMode = "l4"
+	PermissionModeFull PermissionMode = "full"
+)
+
+// CUAPermissionMode controls authorization for desktop and browser/Node CUA
+// tools (including browser.evaluate).
+type CUAPermissionMode string
+
+const (
+	CUAPermissionConversation CUAPermissionMode = "conversation"
+	CUAPermissionFull         CUAPermissionMode = "full"
+)
+
 type AppSettings struct {
-	AllowedDirectories []string `json:"allowed_directories"`
-	AutoApproveL2      bool     `json:"auto_approve_l2"`
-	MaxConcurrentTasks int      `json:"max_concurrent_tasks"`
+	AllowedDirectories []string          `json:"allowed_directories"`
+	PermissionMode     PermissionMode    `json:"permission_mode"`
+	CUAPermissionMode  CUAPermissionMode `json:"cua_permission_mode"`
+	// AutoApproveL2 is kept for backward compatibility with older snapshots and
+	// tests; it stays mirrored to (PermissionMode >= l2).
+	AutoApproveL2      bool              `json:"auto_approve_l2"`
+	MaxConcurrentTasks int               `json:"max_concurrent_tasks"`
 	MaxTaskSteps       int      `json:"max_task_steps"`
 	ASRProvider        string   `json:"asr_provider"`
 	ASRCommand         string   `json:"asr_command"`

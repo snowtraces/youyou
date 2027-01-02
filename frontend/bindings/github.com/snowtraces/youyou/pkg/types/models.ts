@@ -3,6 +3,13 @@
 
 export interface AppSettings {
     "allowed_directories": string[] | null;
+    "permission_mode": PermissionMode;
+    "cua_permission_mode": CUAPermissionMode;
+
+    /**
+     * AutoApproveL2 is kept for backward compatibility with older snapshots and
+     * tests; it stays mirrored to (PermissionMode >= l2).
+     */
     "auto_approve_l2": boolean;
     "max_concurrent_tasks": number;
     "max_task_steps": number;
@@ -65,6 +72,20 @@ export enum ApprovalStatus {
     ApprovalApproved = "approved",
     ApprovalRejected = "rejected",
     ApprovalCancelled = "cancelled",
+};
+
+/**
+ * CUAPermissionMode controls authorization for desktop and browser/Node CUA
+ * tools (including browser.evaluate).
+ */
+export enum CUAPermissionMode {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    CUAPermissionConversation = "conversation",
+    CUAPermissionFull = "full",
 };
 
 export interface Checkpoint {
@@ -314,12 +335,31 @@ export interface Notification {
     "created_at": number;
 }
 
+/**
+ * PermissionMode controls auto-approval level and directory scoping for
+ * non-CUA tools. High-risk commands always require explicit approval.
+ */
+export enum PermissionMode {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    PermissionModeL1 = "l1",
+    PermissionModeL2 = "l2",
+    PermissionModeL3 = "l3",
+    PermissionModeL4 = "l4",
+    PermissionModeFull = "full",
+};
+
 export interface Plan {
     "goal": string;
     "deliverable"?: Deliverable | null;
     "steps": PlanStep[] | null;
     "recovery"?: PlanRecovery | null;
     "continuation"?: PlanContinuation | null;
+    "total_repair_rounds"?: number;
+    "disabled_tools"?: string[] | null;
 }
 
 /**

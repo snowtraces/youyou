@@ -142,7 +142,11 @@ func (s *Service) DeleteConversation(id string) error {
 	if err := s.requireCore(); err != nil {
 		return err
 	}
-	return s.core.Chat.DeleteConversation(id)
+	if err := s.core.Chat.DeleteConversation(id); err != nil {
+		return err
+	}
+	s.core.RevokeCUAConversation(id)
+	return nil
 }
 
 // PickWorkspaceFolder opens the desktop folder picker and returns the selected

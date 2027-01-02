@@ -267,8 +267,12 @@ func (e *Engine) ApproveApproval(decision types.ApprovalDecision) (*types.Approv
 	e.approvalGrantMu.RUnlock()
 	if granter != nil {
 		rawInput, _ := json.Marshal(step.Input)
-		if grantErr := granter(task.ID, approval.ToolName, rawInput); grantErr != nil {
-			e.logger.Warn("approval granter hook failed", "task_id", task.ID, "tool", approval.ToolName, "error", grantErr)
+		grantScopeID := strings.TrimSpace(task.ConversationID)
+		if grantScopeID == "" {
+			grantScopeID = task.ID
+		}
+		if grantErr := granter(grantScopeID, approval.ToolName, rawInput); grantErr != nil {
+			e.logger.Warn("approval granter hook failed", "task_id", task.ID, "scope_id", grantScopeID, "tool", approval.ToolName, "error", grantErr)
 		}
 	}
 	e.emitWithSession(task.ID, task.ConversationID, "approval.approved", map[string]any{

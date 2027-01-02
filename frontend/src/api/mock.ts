@@ -2,6 +2,7 @@
 // generated bindings' data shapes and simulates the real event-driven flows.
 import {
   ApprovalStatus,
+  CUAPermissionMode,
   RiskLevel,
   ScheduleType,
   StepStatus,
@@ -1810,6 +1811,7 @@ export class MockBackend implements YouyouClient, YouyouApi {
 
   async GetCUAStatus(): Promise<{
     enabled: boolean;
+    mode: CUAPermissionMode;
     emergency_stop: { active: boolean; reason?: string; updated_at?: string };
     grants: Array<{
       scope: string;
@@ -1819,13 +1821,22 @@ export class MockBackend implements YouyouClient, YouyouApi {
       window_title?: string;
       granted_at: string;
     }>;
+    browser_grants: Array<{
+      scope: string;
+      task_id: string;
+      endpoint?: string;
+      url?: string;
+      granted_at: string;
+    }>;
   }> {
     await delay(60);
     const enabled = this.s.tools.some((item) => item.name === "computer.list_windows" && item.enabled);
     return {
       enabled,
+      mode: this.s.settings.cua_permission_mode || CUAPermissionMode.CUAPermissionConversation,
       emergency_stop: { ...this.cuaEstop },
       grants: this.cuaGrants.map((g) => ({ ...g })),
+      browser_grants: [],
     };
   }
 

@@ -174,6 +174,46 @@ func (g *Gate) RevokeTask(taskID string) int {
 	return n
 }
 
+// ListGrants returns active browser grants (optionally filtered by scope/taskID).
+func (g *Gate) ListGrants(scopeID string) []Grant {
+	filter := strings.TrimSpace(scopeID)
+	g.mu.RLock()
+	out := make([]Grant, 0)
+	for tid, byScope := range g.grants {
+		if filter != "" && tid != filter {
+			continue
+		}
+		for _, gr := range byScope {
+			out = append(out, gr)
+		}
+	}
+	g.mu.RUnlock()
+	return out
+}
+
+// RevokeGrant removes a single browser grant within scopeID.
+func (g *Gate) RevokeGrant(scopeID, scope string) bool {
+	tid := strings.TrimSpace(scopeID)
+	scope = strings.TrimSpace(scope)
+	if tid == "" || scope == "" {
+		return false
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	byScope := g.grants[tid]
+	if byScope == nil {
+		return false
+	}
+	if _, ok := byScope[scope]; !ok {
+		return false
+	}
+	delete(byScope, scope)
+	if len(byScope) == 0 {
+		delete(g.grants, tid)
+	}
+	return true
+}
+
 // HasGrant checks whether taskID has an active grant matching target.
 func (g *Gate) HasGrant(taskID string, target Target) bool {
 	tid := strings.TrimSpace(taskID)
@@ -199,7 +239,7 @@ func (g *Gate) Prepare(ctx context.Context, op Operation) policy.Decision {
 
 func (g *Gate) check(phase string, ctx context.Context, op Operation) policy.Decision {
 	if strings.TrimSpace(op.TaskID) == "" {
-		op.TaskID = policy.TaskIDFromContext(ctx)
+		op.TaskID = policy.ScopeIDFromContext(ctx)
 	}
 	if op.RequestedAt.IsZero() {
 		op.RequestedAt = time.Now().UTC()
@@ -290,18 +330,44 @@ func (g *Gate) evaluate(op Operation) policy.Decision {
 		}
 	}
 
-	// 5. Runtime.evaluate / Node code execution ALWAYS requires explicit approval.
+	// 5. Full CUA permission mode skips normal write approvals (including evaluate).
+	mode := types.CUAPermissionConversation
+	if g.desktopGate != nil {
+		mode = g.desktopGate.Mode()
+	}
+	if mode == types.CUAPermissionFull {
+		return policy.Decision{
+			Action:     policy.ActionAllow,
+			Risk:       types.RiskL2,
+			Rule:       "browser.mode.full",
+			Reason:     "CUA 完全权限模式自动放行",
+			GrantScope: scope,
+			Redacted:   shouldRedact(op),
+		}
+	}
+
+	// 6. Runtime.evaluate / Node code execution follows conversation-scoped CUA approval.
 	if op.Kind == OpEvaluate {
 		risk := types.RiskL3
 		rule := "browser.evaluate.approval"
-		reason := "执行 JS / Node 表达式需要显式审批"
+		reason := "首次执行 JS / Node 表达式，需授予当前对话操作权限"
 		if isHighRiskExpression(op.Expression) {
 			risk = types.RiskL4
 			rule = "browser.evaluate.high_risk"
-			reason = "表达式涉及 Cookie/存储/系统进程/环境变量等高危能力，需要 L4 显式审批"
+			reason = "首次执行涉及 Cookie/存储/系统进程/环境变量等高危表达式，需授予当前对话操作权限"
 		}
 		if !op.Target.IsLoopback && op.Target.Endpoint != "" {
 			reason += "（远程调试端点）"
+		}
+		if g.HasGrant(op.TaskID, op.Target) {
+			return policy.Decision{
+				Action:     policy.ActionAllow,
+				Risk:       risk,
+				Rule:       "browser.grant.hit.evaluate",
+				Reason:     "命中当前对话浏览器/Node 授权",
+				GrantScope: scope,
+				Redacted:   true,
+			}
 		}
 		return policy.Decision{
 			Action:     policy.ActionRequireApproval,
@@ -313,14 +379,14 @@ func (g *Gate) evaluate(op Operation) policy.Decision {
 		}
 	}
 
-	// 6. Launching/attaching with daily user profile requires L3 approval unless granted.
+	// 7. Launching/attaching with daily user profile follows conversation-scoped grant.
 	if op.Target.DailyProf && (op.Kind == OpLaunch || op.Kind == OpAttach) {
 		if g.HasGrant(op.TaskID, op.Target) {
 			return policy.Decision{
 				Action:     policy.ActionAllow,
 				Risk:       types.RiskL3,
 				Rule:       "browser.grant.hit.daily_profile",
-				Reason:     "命中本任务日常浏览器 Profile 授权",
+				Reason:     "命中当前对话日常浏览器 Profile 授权",
 				GrantScope: scope,
 				Redacted:   shouldRedact(op),
 			}
@@ -329,25 +395,25 @@ func (g *Gate) evaluate(op Operation) policy.Decision {
 			Action:     policy.ActionRequireApproval,
 			Risk:       types.RiskL3,
 			Rule:       "browser.daily_profile.approval",
-			Reason:     "即将复用日常浏览器 Profile（含已有登录态/Cookie），需本任务审批授权",
+			Reason:     "即将复用日常浏览器 Profile（含已有登录态/Cookie），需授予当前对话操作权限",
 			GrantScope: scope,
 			Redacted:   shouldRedact(op),
 		}
 	}
 
-	// 7. Task-scoped grant for ordinary browser/Electron interactions.
+	// 8. Conversation-scoped grant for ordinary browser/Electron interactions.
 	if g.HasGrant(op.TaskID, op.Target) {
 		return policy.Decision{
 			Action:     policy.ActionAllow,
 			Risk:       types.RiskL2,
 			Rule:       "browser.grant.hit",
-			Reason:     "命中任务内浏览器/目标一次性授权",
+			Reason:     "命中当前对话浏览器/目标授权",
 			GrantScope: scope,
 			Redacted:   shouldRedact(op),
 		}
 	}
 
-	reason := "首次操作该站点或调试目标，需授予本任务一次性权限"
+	reason := "首次操作该站点或调试目标，需授予当前对话操作权限"
 	if !op.Target.IsLoopback && op.Target.Endpoint != "" {
 		reason += "（远程调试端点）"
 	}

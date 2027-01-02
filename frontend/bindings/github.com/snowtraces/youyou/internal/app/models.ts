@@ -3,14 +3,22 @@
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as browserpolicy$0 from "../cua/browserpolicy/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as policy$0 from "../cua/policy/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as types$0 from "../../pkg/types/models.js";
 
 /**
- * CUAStatus reports the current Computer Use runtime status, kill switch state,
- * and active task-scoped app grants.
+ * CUAStatus reports the current Computer Use runtime status, permission mode,
+ * kill switch state, and active conversation-scoped desktop + browser grants.
  */
 export interface CUAStatus {
     "enabled": boolean;
+    "mode": types$0.CUAPermissionMode;
     "emergency_stop": policy$0.EmergencyState;
     "grants": policy$0.Grant[] | null;
+    "browser_grants": browserpolicy$0.Grant[] | null;
 }

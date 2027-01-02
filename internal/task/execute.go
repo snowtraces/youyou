@@ -283,6 +283,11 @@ func (e *Engine) runStep(ctx context.Context, task *types.Task, step *types.Task
 	task.Workspace = verifiedWorkspace
 	scopedCtx := security.WithWorkspace(ctx, task.Workspace)
 	scopedCtx = cuapolicy.WithTaskID(scopedCtx, task.ID)
+	cuaScopeID := strings.TrimSpace(task.ConversationID)
+	if cuaScopeID == "" {
+		cuaScopeID = task.ID
+	}
+	scopedCtx = cuapolicy.WithScopeID(scopedCtx, cuaScopeID)
 	for {
 		if e.isStopping() || ctx.Err() != nil {
 			return outcomeStopped

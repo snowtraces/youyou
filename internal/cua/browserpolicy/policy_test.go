@@ -35,27 +35,43 @@ func TestEmergencyStopAndTaskIDRequired(t *testing.T) {
 	}
 }
 
-func TestEvaluateAlwaysRequiresApproval(t *testing.T) {
-	gate := NewGate(nil, Hooks{})
+func TestEvaluateFollowsConversationGrantAndFullMode(t *testing.T) {
+	desktop := policy.NewGate(policy.Hooks{})
+	gate := NewGate(desktop, Hooks{})
 	target := Target{Endpoint: "http://127.0.0.1:9222", IsLoopback: true, URL: "https://example.com", TargetKind: cdp.TargetBrowser}
-	gate.GrantTarget("t1", target)
 
-	// Ordinary click hits grant.
-	clickDec := gate.Submit(context.Background(), Operation{TaskID: "t1", Kind: OpClick, Target: target})
-	if clickDec.Action != policy.ActionAllow {
-		t.Fatalf("expected click allow via grant, got %+v", clickDec)
-	}
-
-	// Benign expression still requires L3 approval.
-	evalDec := gate.Submit(context.Background(), Operation{TaskID: "t1", Kind: OpEvaluate, Target: target, Expression: "document.title"})
+	// Before grant, benign expression requires L3 approval and high-risk upgrades to L4.
+	evalDec := gate.Submit(context.Background(), Operation{TaskID: "conv-1", Kind: OpEvaluate, Target: target, Expression: "document.title"})
 	if evalDec.Action != policy.ActionRequireApproval || evalDec.Risk != types.RiskL3 {
-		t.Fatalf("expected L3 approval for evaluate, got %+v", evalDec)
+		t.Fatalf("expected L3 approval for ungranted evaluate, got %+v", evalDec)
+	}
+	hrDec := gate.Submit(context.Background(), Operation{TaskID: "conv-1", Kind: OpEvaluate, Target: target, Expression: "document.cookie"})
+	if hrDec.Action != policy.ActionRequireApproval || hrDec.Risk != types.RiskL4 {
+		t.Fatalf("expected L4 approval for ungranted cookie expression, got %+v", hrDec)
 	}
 
-	// High-risk expression upgrades to L4 approval.
-	hrDec := gate.Submit(context.Background(), Operation{TaskID: "t1", Kind: OpEvaluate, Target: target, Expression: "document.cookie"})
-	if hrDec.Action != policy.ActionRequireApproval || hrDec.Risk != types.RiskL4 {
-		t.Fatalf("expected L4 approval for cookie expression, got %+v", hrDec)
+	// After conversation grant, ordinary clicks and evaluate are allowed within that conversation.
+	gate.GrantTarget("conv-1", target)
+	clickDec := gate.Submit(context.Background(), Operation{TaskID: "conv-1", Kind: OpClick, Target: target})
+	if clickDec.Action != policy.ActionAllow {
+		t.Fatalf("expected click allow via conversation grant, got %+v", clickDec)
+	}
+	evalAfter := gate.Submit(context.Background(), Operation{TaskID: "conv-1", Kind: OpEvaluate, Target: target, Expression: "document.title"})
+	if evalAfter.Action != policy.ActionAllow {
+		t.Fatalf("expected evaluate allow via conversation grant, got %+v", evalAfter)
+	}
+
+	// Another conversation still needs its own approval.
+	otherConv := gate.Submit(context.Background(), Operation{TaskID: "conv-2", Kind: OpEvaluate, Target: target, Expression: "document.title"})
+	if otherConv.Action != policy.ActionRequireApproval {
+		t.Fatalf("expected approval required for different conversation, got %+v", otherConv)
+	}
+
+	// Full CUA permission mode skips evaluate approval across conversations.
+	desktop.SetMode(types.CUAPermissionFull)
+	fullDec := gate.Submit(context.Background(), Operation{TaskID: "conv-2", Kind: OpEvaluate, Target: target, Expression: "document.title"})
+	if fullDec.Action != policy.ActionAllow || fullDec.Rule != "browser.mode.full" {
+		t.Fatalf("expected evaluate allow in CUA full mode, got %+v", fullDec)
 	}
 }
 

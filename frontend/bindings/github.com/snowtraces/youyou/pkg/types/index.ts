@@ -3,7 +3,9 @@
 
 export {
     ApprovalStatus,
+    CUAPermissionMode,
     MemoryType,
+    PermissionMode,
     RiskLevel,
     ScheduleType,
     StepStatus,

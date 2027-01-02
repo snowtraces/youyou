@@ -37,9 +37,43 @@ type Decision struct {
 var ErrPathNotFound = errors.New("path not found")
 
 type Policy struct {
-	AllowedDirectories []string `json:"allowed_directories"`
-	Workspace          string   `json:"workspace"`
-	AutoApproveL2      bool     `json:"auto_approve_l2"`
+	AllowedDirectories []string             `json:"allowed_directories"`
+	Workspace          string               `json:"workspace"`
+	PermissionMode     types.PermissionMode `json:"permission_mode"`
+	AutoApproveL2      bool                 `json:"auto_approve_l2"`
+}
+
+func NormalizePermissionMode(mode types.PermissionMode, legacyAutoApproveL2 bool) types.PermissionMode {
+	switch strings.ToLower(strings.TrimSpace(string(mode))) {
+	case string(types.PermissionModeL1):
+		return types.PermissionModeL1
+	case string(types.PermissionModeL2):
+		return types.PermissionModeL2
+	case string(types.PermissionModeL3):
+		return types.PermissionModeL3
+	case string(types.PermissionModeL4):
+		return types.PermissionModeL4
+	case string(types.PermissionModeFull):
+		return types.PermissionModeFull
+	default:
+		if legacyAutoApproveL2 {
+			return types.PermissionModeL2
+		}
+		return types.PermissionModeL1
+	}
+}
+
+func PermissionModeAllowsRisk(mode types.PermissionMode, risk types.RiskLevel) bool {
+	switch mode {
+	case types.PermissionModeFull, types.PermissionModeL4:
+		return true
+	case types.PermissionModeL3:
+		return risk <= types.RiskL3
+	case types.PermissionModeL2:
+		return risk <= types.RiskL2
+	default:
+		return risk <= types.RiskL1
+	}
 }
 
 type EvaluationInput struct {
@@ -118,11 +152,13 @@ func (s *Service) UpdatePolicy(policy Policy) error {
 		}
 	}
 	workspace = canonicalForExisting(workspace)
+	mode := NormalizePermissionMode(policy.PermissionMode, policy.AutoApproveL2)
 	s.mu.Lock()
 	s.policy = Policy{
 		AllowedDirectories: directories,
 		Workspace:          workspace,
-		AutoApproveL2:      policy.AutoApproveL2,
+		PermissionMode:     mode,
+		AutoApproveL2:      PermissionModeAllowsRisk(mode, types.RiskL2),
 	}
 	s.mu.Unlock()
 	return nil
@@ -161,6 +197,18 @@ func (s *Service) EvaluateFor(ctx context.Context, input EvaluationInput) Decisi
 func evaluate(policy Policy, input EvaluationInput) Decision {
 	risk := input.BaseRisk
 	decision := Decision{Risk: risk}
+	// Desktop and browser CUA tools are governed solely by their unified CUA
+	// policy gate (conversation-scoped approval or full permission) to avoid
+	// duplicate approvals and mismatched risk levels.
+	if strings.HasPrefix(input.Tool, "computer.") || strings.HasPrefix(input.Tool, "browser.") {
+		return Decision{
+			Action: ActionAllow,
+			Risk:   risk,
+			Rule:   "cua.delegated",
+			Reason: "交由 CUA 统一权限策略判定",
+		}
+	}
+
 	var args map[string]any
 	if len(input.Input) > 0 {
 		if err := json.Unmarshal(input.Input, &args); err != nil {
@@ -171,6 +219,7 @@ func evaluate(policy Policy, input EvaluationInput) Decision {
 		args = map[string]any{}
 	}
 
+	mode := NormalizePermissionMode(policy.PermissionMode, policy.AutoApproveL2)
 	switch input.Tool {
 	case tool.FilesystemRead, tool.FilesystemList, tool.FilesystemSearch, tool.FilesystemStat,
 		tool.FilesystemWrite, tool.FilesystemDelete:
@@ -198,18 +247,12 @@ func evaluate(policy Policy, input EvaluationInput) Decision {
 			return Decision{Action: ActionDeny, Risk: risk, Rule: rule, Reason: err.Error()}
 		}
 		decision.ResolvedPath = resolved
-		cmdRisk, action, rule, reason := classifyCommand(command)
+		cmdRisk, forcedApproval, rule, reason := classifyCommand(command)
 		if cmdRisk > risk {
 			risk = cmdRisk
 			decision.Risk = cmdRisk
 		}
-		if action == ActionDeny {
-			decision.Action = ActionDeny
-			decision.Rule = rule
-			decision.Reason = reason
-			return decision
-		}
-		if action == ActionRequireApproval {
+		if forcedApproval {
 			decision.Action = ActionRequireApproval
 			decision.Rule = rule
 			decision.Reason = reason
@@ -217,24 +260,20 @@ func evaluate(policy Policy, input EvaluationInput) Decision {
 		}
 	}
 
-	switch {
-	case risk >= types.RiskL4:
-		decision.Action = ActionRequireApproval
-		decision.Rule = "approval.l4"
-		decision.Reason = "L4 不可逆或对外发送操作，每次执行均需明确审批"
-	case risk == types.RiskL3:
-		decision.Action = ActionRequireApproval
-		decision.Rule = "approval.l3"
-		decision.Reason = "L3 高风险操作，必须经过审批"
-	case risk == types.RiskL2 && !policy.AutoApproveL2:
-		decision.Action = ActionRequireApproval
-		decision.Rule = "approval.l2"
-		decision.Reason = "L2 本地修改操作，当前权限策略要求审批"
-	default:
+	if PermissionModeAllowsRisk(mode, risk) {
 		decision.Action = ActionAllow
 		decision.Rule = "risk.allow"
-		decision.Reason = fmt.Sprintf("%s 操作在当前权限范围内自动放行", risk.String())
+		if mode == types.PermissionModeFull {
+			decision.Reason = fmt.Sprintf("%s 操作在完全权限模式下自动放行", risk.String())
+		} else {
+			decision.Reason = fmt.Sprintf("%s 操作在当前放行等级（%s）内自动放行", risk.String(), strings.ToUpper(string(mode)))
+		}
+		return decision
 	}
+
+	decision.Action = ActionRequireApproval
+	decision.Rule = fmt.Sprintf("approval.%s", strings.ToLower(risk.String()))
+	decision.Reason = fmt.Sprintf("%s 操作超出当前放行等级（%s），需要审批", risk.String(), strings.ToUpper(string(mode)))
 	return decision
 }
 
@@ -306,15 +345,18 @@ func resolveWithin(policy Policy, rawPath string, mustExist bool) (string, error
 	if isSensitivePath(resolved) {
 		return "", errors.New("拒绝访问系统敏感目录或凭据目录")
 	}
-	allowed := isWithin(policy.Workspace, resolved)
-	for _, root := range policy.AllowedDirectories {
-		if allowed {
-			break
+	mode := NormalizePermissionMode(policy.PermissionMode, policy.AutoApproveL2)
+	if mode != types.PermissionModeFull {
+		allowed := isWithin(policy.Workspace, resolved)
+		for _, root := range policy.AllowedDirectories {
+			if allowed {
+				break
+			}
+			allowed = isWithin(root, resolved)
 		}
-		allowed = isWithin(root, resolved)
-	}
-	if !allowed {
-		return "", fmt.Errorf("路径超出已授权的目录范围: %s", resolved)
+		if !allowed {
+			return "", fmt.Errorf("路径超出已授权的目录范围: %s", resolved)
+		}
 	}
 	if mustExist {
 		if _, err := os.Stat(resolved); err != nil {
@@ -435,27 +477,27 @@ var (
 	}
 )
 
-func classifyCommand(command string) (types.RiskLevel, Action, string, string) {
+func classifyCommand(command string) (types.RiskLevel, bool, string, string) {
 	command = strings.TrimSpace(command)
 	if command == "" {
-		return types.RiskL2, ActionAllow, "command.empty", ""
+		return types.RiskL2, false, "command.empty", ""
 	}
 	for _, item := range denyCommandPatterns {
 		if item.pattern.MatchString(command) {
-			return types.RiskL4, ActionDeny, item.name, "命令属于策略禁止的高危系统操作，不能通过审批放行"
+			return types.RiskL4, true, item.name, "命令属于高危系统操作，任何权限模式下均需强制审批"
 		}
 	}
 	for _, item := range l4CommandPatterns {
 		if item.pattern.MatchString(command) {
-			return types.RiskL4, ActionRequireApproval, item.name, "命令包含对外发送或发布行为，每次执行均需明确审批"
+			return types.RiskL4, false, item.name, "命令包含对外发送或发布行为"
 		}
 	}
 	for _, item := range l3CommandPatterns {
 		if item.pattern.MatchString(command) {
-			return types.RiskL3, ActionRequireApproval, item.name, "命令包含删除、安装或部署行为，必须经过审批"
+			return types.RiskL3, false, item.name, "命令包含删除、安装或部署行为"
 		}
 	}
-	return types.RiskL2, ActionAllow, "command.normal", ""
+	return types.RiskL2, false, "command.normal", ""
 }
 
 func SummarizeInput(input map[string]any) string {

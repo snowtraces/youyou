@@ -1,5 +1,6 @@
 // Re-export generated data contracts so UI code has one typed import point.
 export * from "../../bindings/github.com/snowtraces/youyou/pkg/types/models.js";
+import { CUAPermissionMode, PermissionMode } from "../../bindings/github.com/snowtraces/youyou/pkg/types/models.js";
 export type {
   Mode as VoiceMode,
   Status as VoiceStatus,
@@ -87,7 +88,36 @@ export const SCHEDULE_TYPE_LABELS: Record<string, string> = {
   interval: "固定间隔",
 };
 
-/** Computer Use target app metadata for one-time task-scoped grants. */
+export const PERMISSION_MODE_OPTIONS: Array<{
+  value: PermissionMode;
+  label: string;
+  description: string;
+}> = [
+  { value: PermissionMode.PermissionModeL1, label: "放行 L1", description: "仅自动放行只读操作，L2~L4 需审批" },
+  { value: PermissionMode.PermissionModeL2, label: "放行 L2", description: "自动放行 L1~L2 本地修改与常规命令，L3~L4 需审批" },
+  { value: PermissionMode.PermissionModeL3, label: "放行 L3", description: "自动放行 L1~L3（含删除/安装/部署），L4 需审批" },
+  { value: PermissionMode.PermissionModeL4, label: "放行 L4", description: "自动放行 L1~L4，仍受工作区与授权目录限制" },
+  { value: PermissionMode.PermissionModeFull, label: "完全权限", description: "放行 L1~L4 且不限制目录范围（高危命令仍强制审批）" },
+];
+
+export const CUA_PERMISSION_MODE_OPTIONS: Array<{
+  value: CUAPermissionMode;
+  label: string;
+  description: string;
+}> = [
+  {
+    value: CUAPermissionMode.CUAPermissionConversation,
+    label: "对话级审批",
+    description: "桌面应用、浏览器站点及 browser.evaluate 首次操作需审批，本对话内后续自动放行",
+  },
+  {
+    value: CUAPermissionMode.CUAPermissionFull,
+    label: "完全权限",
+    description: "跳过桌面与浏览器常规操作审批（仍受急停与敏感目标硬阻断保护）",
+  },
+];
+
+/** Computer Use target app metadata for conversation-scoped grants. */
 export interface CUATarget {
   process_name: string;
   process_path?: string;
@@ -97,7 +127,7 @@ export interface CUATarget {
   hwnd?: number;
 }
 
-/** Active task-scoped Computer Use app authorization. */
+/** Active conversation-scoped Computer Use desktop app authorization. */
 export interface CUAGrant {
   scope: string;
   task_id: string;
@@ -107,15 +137,26 @@ export interface CUAGrant {
   granted_at: string;
 }
 
+/** Active conversation-scoped browser/Electron/Node CDP authorization. */
+export interface CUABrowserGrant {
+  scope: string;
+  task_id: string;
+  endpoint?: string;
+  url?: string;
+  granted_at: string;
+}
+
 /** Runtime status snapshot returned by GetCUAStatus. */
 export interface CUAStatus {
   enabled: boolean;
+  mode: CUAPermissionMode;
   emergency_stop: {
     active: boolean;
     reason?: string;
     updated_at?: string;
   };
   grants: CUAGrant[];
+  browser_grants: CUABrowserGrant[];
 }
 
 export const TERMINAL_TASK_STATUSES = new Set(["COMPLETED", "FAILED", "CANCELLED"]);

@@ -161,8 +161,10 @@ func New(cfg Config) (*Core, error) {
 		return cleanup(fmt.Errorf("load settings: %w", err))
 	}
 	if err := sec.UpdatePolicy(security.Policy{
-		Workspace: cfg.WorkspaceRoot, AllowedDirectories: appSettings.AllowedDirectories,
-		AutoApproveL2: appSettings.AutoApproveL2,
+		Workspace:          cfg.WorkspaceRoot,
+		AllowedDirectories: appSettings.AllowedDirectories,
+		PermissionMode:     appSettings.PermissionMode,
+		AutoApproveL2:      appSettings.AutoApproveL2,
 	}); err != nil {
 		return cleanup(fmt.Errorf("apply security policy: %w", err))
 	}
@@ -212,6 +214,10 @@ func New(cfg Config) (*Core, error) {
 	cuaGate := cuapolicy.NewGate(cuapolicy.Hooks{
 		OnSubmit:  logCUAAudit,
 		OnPrepare: logCUAAudit,
+	})
+	cuaGate.SetMode(appSettings.CUAPermissionMode)
+	settingsSvc.SetCUAModeHandler(func(mode types.CUAPermissionMode) {
+		cuaGate.SetMode(mode)
 	})
 	cuaBackend := cuabackend.New(cuaGate)
 	cuaShots := cuatools.NewScreenshotStore()
@@ -293,12 +299,8 @@ func New(cfg Config) (*Core, error) {
 		engineCfg.MaxTaskSteps = appSettings.MaxTaskSteps
 	}
 	engine := task.NewEngine(store, registry, sec, bus, plannerSvc, logger, engineCfg, workspaces)
-	engine.SetApprovalGranter(func(taskID, toolName string, input json.RawMessage) error {
+	engine.SetApprovalGranter(func(scopeID, toolName string, input json.RawMessage) error {
 		if strings.HasPrefix(toolName, "browser.") {
-			// Evaluate ALWAYS requires explicit approval per call.
-			if toolName == tool.BrowserEvaluate {
-				return nil
-			}
 			var args struct {
 				Endpoint     string `json:"endpoint"`
 				TargetID     string `json:"target_id"`
@@ -325,7 +327,10 @@ func New(cfg Config) (*Core, error) {
 				DailyProf: args.DailyProfile || args.UseDaily,
 			}
 			if args.SessionID != "" {
-				for _, s := range browserMgr.ListSessions(taskID) {
+				// Sessions are indexed by task id; check all active sessions
+				// matching the approved session id so conversation-scoped
+				// approvals still resolve endpoint/URL reliably.
+				for _, s := range browserMgr.ListSessions("") {
 					if s.SessionID == args.SessionID {
 						target.Endpoint = s.Endpoint
 						target.TargetID = s.TargetID
@@ -337,7 +342,7 @@ func New(cfg Config) (*Core, error) {
 					}
 				}
 			}
-			browserGate.GrantTarget(taskID, target)
+			browserGate.GrantTarget(scopeID, target)
 			return nil
 		}
 		if !strings.HasPrefix(toolName, "computer.") {
@@ -355,7 +360,7 @@ func New(cfg Config) (*Core, error) {
 		}
 		for _, w := range wins {
 			if w.HWND == args.HWND {
-				_, err := cuaGate.GrantApp(taskID, w.ToTarget())
+				_, err := cuaGate.GrantApp(scopeID, w.ToTarget())
 				return err
 			}
 		}
@@ -397,13 +402,17 @@ func New(cfg Config) (*Core, error) {
 		if err := memoryAuto.QueueTask(t); err != nil {
 			logger.Warn("queue proactive memory extraction failed", "task_id", t.ID, "error", err)
 		}
-		// Always revoke task-scoped CUA grants and clear temporary screenshots
-		// as soon as a task reaches a terminal state.
-		if removed := cuaGate.RevokeTask(t.ID); removed > 0 {
-			logger.Info("cua.grants.revoked_on_terminal", "task_id", t.ID, "count", removed)
-		}
-		if removed := browserGate.RevokeTask(t.ID); removed > 0 {
-			logger.Info("cua.browser.grants.revoked_on_terminal", "task_id", t.ID, "count", removed)
+		// CUA grants are now conversation-scoped (kept across tasks inside the
+		// same conversation and revoked on conversation deletion or manually).
+		// Tasks without a conversation fall back to task-scoped grants, which
+		// can still be cleared immediately on terminal state.
+		if strings.TrimSpace(t.ConversationID) == "" {
+			if removed := cuaGate.RevokeTask(t.ID); removed > 0 {
+				logger.Info("cua.grants.revoked_on_terminal", "task_id", t.ID, "count", removed)
+			}
+			if removed := browserGate.RevokeTask(t.ID); removed > 0 {
+				logger.Info("cua.browser.grants.revoked_on_terminal", "task_id", t.ID, "count", removed)
+			}
 		}
 		if closed := browserMgr.CloseTask(t.ID); closed > 0 {
 			logger.Info("cua.browser.sessions.closed_on_terminal", "task_id", t.ID, "count", closed)
@@ -583,29 +592,42 @@ func (c *Core) TranscribeWAV(ctx context.Context, wav []byte) (string, error) {
 	return c.Voice.TranscribeWAV(ctx, wav)
 }
 
-// CUAStatus reports the current Computer Use runtime status, kill switch state,
-// and active task-scoped app grants.
+// CUAStatus reports the current Computer Use runtime status, permission mode,
+// kill switch state, and active conversation-scoped desktop + browser grants.
 type CUAStatus struct {
 	Enabled       bool                     `json:"enabled"`
+	Mode          types.CUAPermissionMode  `json:"mode"`
 	EmergencyStop cuapolicy.EmergencyState `json:"emergency_stop"`
 	Grants        []cuapolicy.Grant        `json:"grants"`
+	BrowserGrants []browserpolicy.Grant    `json:"browser_grants"`
 }
 
 func (c *Core) CUAStatus() CUAStatus {
-	enabled := c.Registry != nil && c.Registry.IsEnabled(tool.ComputerListWindows)
+	enabled := c.Registry != nil && (c.Registry.IsEnabled(tool.ComputerListWindows) || c.Registry.IsEnabled(tool.BrowserListTargets))
+	mode := types.CUAPermissionConversation
 	var estop cuapolicy.EmergencyState
 	var grants []cuapolicy.Grant
+	var browserGrants []browserpolicy.Grant
 	if c.CUAGate != nil {
+		mode = c.CUAGate.Mode()
 		estop = c.CUAGate.EmergencyStop()
 		grants = c.CUAGate.ListGrants("")
+	}
+	if c.BrowserGate != nil {
+		browserGrants = c.BrowserGate.ListGrants("")
 	}
 	if grants == nil {
 		grants = []cuapolicy.Grant{}
 	}
+	if browserGrants == nil {
+		browserGrants = []browserpolicy.Grant{}
+	}
 	return CUAStatus{
 		Enabled:       enabled,
+		Mode:          mode,
 		EmergencyStop: estop,
 		Grants:        grants,
+		BrowserGrants: browserGrants,
 	}
 }
 
@@ -637,15 +659,36 @@ func (c *Core) GrantCUAApp(taskID string, target cuapolicy.Target) (cuapolicy.Gr
 	return grant, nil
 }
 
-func (c *Core) RevokeCUAGrant(taskID, scope string) bool {
-	if c.CUAGate == nil {
-		return false
+func (c *Core) RevokeCUAGrant(scopeID, scope string) bool {
+	ok := false
+	if c.CUAGate != nil && c.CUAGate.RevokeGrant(scopeID, scope) {
+		ok = true
 	}
-	ok := c.CUAGate.RevokeGrant(taskID, scope)
+	if c.BrowserGate != nil && c.BrowserGate.RevokeGrant(scopeID, scope) {
+		ok = true
+	}
 	if ok {
-		c.Bus.Publish(events.New(events.TypeCUAGrantRevoked, taskID, "", map[string]any{"scope": scope}))
+		c.Bus.Publish(events.New(events.TypeCUAGrantRevoked, scopeID, "", map[string]any{"scope": scope}))
 	}
 	return ok
+}
+
+// RevokeCUAConversation clears all desktop and browser CUA grants owned by a conversation.
+func (c *Core) RevokeCUAConversation(conversationID string) {
+	id := strings.TrimSpace(conversationID)
+	if id == "" {
+		return
+	}
+	removed := 0
+	if c.CUAGate != nil {
+		removed += c.CUAGate.RevokeTask(id)
+	}
+	if c.BrowserGate != nil {
+		removed += c.BrowserGate.RevokeTask(id)
+	}
+	if removed > 0 {
+		c.Bus.Publish(events.New(events.TypeCUAGrantRevoked, "", id, map[string]any{"conversation_id": id, "count": removed}))
+	}
 }
 
 func (c *Core) Health() types.HealthStatus {
