@@ -126,7 +126,7 @@ func (a *Adapter) InputSchema() map[string]any {
 		"properties": map[string]any{
 			"query": map[string]any{
 				"type": "string", "minLength": 1, "maxLength": 500,
-				"description": "使用简洁的核心关键词（通常 2–5 个）。除非用户明确要求，否则不要自行附加“官方/官网/政府/教育考试院”等来源限制。",
+				"description": "Concise core search keywords (typically 2-5 terms). Do not add source or authority qualifiers unless explicitly requested by the user.",
 			},
 			"engine": map[string]any{
 				"type": "string",

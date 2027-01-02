@@ -189,17 +189,17 @@ func TestModelPlannerInjectsToolsMemoryAndFinalizes(t *testing.T) {
 	raw, _ := json.Marshal(requests[0])
 	if !strings.Contains(string(raw), "filesystem.read") || !strings.Contains(string(raw), "简洁结论") ||
 		!strings.Contains(string(raw), "当前工作区") || !strings.Contains(string(raw), `D:\\Workbench\\Hi`) ||
-		!strings.Contains(string(raw), "不要根据用户名、主目录或工作区文本拼接或重构绝对路径") ||
-		!strings.Contains(string(raw), "不要自行追加") || !strings.Contains(string(raw), "不要重复原查询") ||
-		!strings.Contains(string(raw), "官方/官网/政府/教育考试院/权威") {
+		!strings.Contains(string(raw), "工作区相对路径") || !strings.Contains(string(raw), "不要擅自追加") {
 		t.Fatalf("planner prompt missing tools or memory: %s", raw)
+	}
+	if strings.Contains(string(raw), "教育考试院") {
+		t.Fatalf("planner prompt should not contain non-generic example: %s", raw)
 	}
 	rawFinal, _ := json.Marshal(requests[1])
 	if !strings.Contains(string(rawFinal), "不可信") || !strings.Contains(string(rawFinal), "本地 Agent 项目") ||
-		!strings.Contains(string(rawFinal), "已经找到搜索结果") || !strings.Contains(string(rawFinal), "读取失败") ||
+		!strings.Contains(string(rawFinal), "已找到线索") || !strings.Contains(string(rawFinal), "读取失败") ||
 		!strings.Contains(string(rawFinal), "国务院通知") || !strings.Contains(string(rawFinal), "https://example.com/official-notice") ||
-		!strings.Contains(string(rawFinal), "相关性") ||
-		!strings.Contains(string(rawFinal), "结果不匹配") || !strings.Contains(string(rawFinal), "已丢弃") {
+		!strings.Contains(string(rawFinal), "无关结果") {
 		t.Fatalf("finalize prompt missing safety or outputs: %s", rawFinal)
 	}
 }
@@ -419,11 +419,17 @@ func TestModelPlannerCarriesDeliverableTimeAndContinuesFromRealEvidence(t *testi
 	planRequest := string(requests[0])
 	mu.Unlock()
 	for _, want := range []string{
-		`\"deliverable\"`, "requirements", "当前时间", "2026-12-31", "web.fetch",
-		"不要停在摘要", "不是提示词", "整体方向", "filesystem.read", "不表示目标达成",
+		`\"deliverable\"`, "requirements", "当前时间", "2026-12-31", "web.fetch", "filesystem.read",
 	} {
 		if !strings.Contains(planRequest, want) {
 			t.Fatalf("planning prompt missing %q: %s", want, planRequest)
+		}
+	}
+	for _, forbid := range []string{
+		"教育考试院", "example.com/placeholder", "只排 web.search 步骤", "只排 computer.list_windows", "无头浏览器",
+	} {
+		if strings.Contains(planRequest, forbid) {
+			t.Fatalf("planning prompt still contains forbidden/non-generic text %q", forbid)
 		}
 	}
 
@@ -452,11 +458,18 @@ func TestModelPlannerCarriesDeliverableTimeAndContinuesFromRealEvidence(t *testi
 	continueRequest := string(requests[1])
 	mu.Unlock()
 	for _, want := range []string{
-		"续规划器", "交付物实际内容", "{{填}}", "写入规则：请根据检索结果补全", "placeholder_markers",
-		"https://www.stats.gov.cn/example.html", "不要停在摘要", "web.fetch", "当前时间", "2026-12-31",
+		"续规划器", "交付物实际内容", "{{填}}", "placeholder_markers",
+		"https://www.stats.gov.cn/example.html", "web.fetch", "当前时间", "2026-12-31",
 	} {
 		if !strings.Contains(continueRequest, want) {
 			t.Fatalf("continuation prompt missing %q: %s", want, continueRequest)
+		}
+	}
+	for _, forbid := range []string{
+		"补齐后要回读核验", "官方索引", "无头浏览器",
+	} {
+		if strings.Contains(continueRequest, forbid) {
+			t.Fatalf("continuation prompt still contains conflicting/non-generic text %q", forbid)
 		}
 	}
 
@@ -605,10 +618,13 @@ func TestRepairRetriesTransientFailureWithCompactContextAndLocalFallback(t *test
 	if strings.Contains(rawRequest, strings.Repeat("很长的已读网页内容", 100)) {
 		t.Fatalf("completed step output was not compacted for repair planning")
 	}
-	for _, want := range []string{"codex.delegate", "不要原样重试", "powershell.run", "原交付物契约"} {
+	for _, want := range []string{"codex.delegate", "不原样重试", "本地工具", "原交付物契约"} {
 		if !strings.Contains(rawRequest, want) {
 			t.Fatalf("repair prompt missing %q", want)
 		}
+	}
+	if strings.Contains(rawRequest, "算术核对") {
+		t.Fatalf("repair prompt still contains non-generic example")
 	}
 }
 
@@ -799,8 +815,8 @@ func TestMaxStepsInjectedIntoPrompts(t *testing.T) {
 	if !strings.Contains(bodies[0], "最多 35 步") {
 		t.Fatalf("expected plan prompt to contain configured max steps, got: %s", bodies[0])
 	}
-	if !strings.Contains(bodies[1], "总步骤上限 35 步；已执行 2 步，本次追加不得超过 33 步。") {
-		t.Fatalf("expected continue prompt to contain step budget, got: %s", bodies[1])
+	if strings.Contains(bodies[1], "总步骤上限 35 步") {
+		t.Fatalf("expected step budget not to be duplicated in system prompt, got: %s", bodies[1])
 	}
 	if !strings.Contains(bodies[1], "步骤预算：已执行 2/35 步，本轮最多还可追加 33 步。") {
 		t.Fatalf("expected continue user prompt to contain step budget, got: %s", bodies[1])

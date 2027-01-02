@@ -64,7 +64,7 @@ func (a *Adapter) InputSchema() map[string]any {
 		"command":     map[string]any{"type": "string", "minLength": 1, "maxLength": 20000},
 		"working_dir": map[string]any{"type": "string", "description": "Optional directory inside an authorised root. Defaults to the workspace."},
 		"env":         map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}},
-		"timeout_ms":  map[string]any{"type": "integer", "minimum": 100, "maximum": 600000},
+		"timeout_ms":  map[string]any{"type": "integer", "minimum": 100, "maximum": 600000, "description": "Optional timeout in milliseconds. Always set a reasonable value (e.g. 30000-60000) for commands that may block."},
 	}
 	if a.name == tool.ShellRun {
 		properties["shell"] = map[string]any{"type": "string", "enum": []any{"powershell", "cmd"}}
