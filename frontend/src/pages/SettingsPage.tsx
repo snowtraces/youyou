@@ -38,6 +38,7 @@ import {
   Switch,
 } from "../components/ui";
 import { BrandMark } from "../components/Shell";
+import { CUAControlCard } from "../components/CUAControlCard";
 import {
   copyText,
   cx,
@@ -860,6 +861,8 @@ function SecurityPanel() {
           <li>保存安全设置后生效。</li>
         </ul>
       </ConfirmDialog>
+
+      <CUAControlCard />
     </div>
   );
 }

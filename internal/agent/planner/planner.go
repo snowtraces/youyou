@@ -25,12 +25,13 @@ import (
 )
 
 type Planner struct {
-	models        *modelconfig.Service
-	memory        *memory.Service
-	registry      *tool.Registry
-	projectID     string
-	workspaceRoot string
-	now           func() time.Time
+	models           *modelconfig.Service
+	memory           *memory.Service
+	registry         *tool.Registry
+	projectID        string
+	workspaceRoot    string
+	now              func() time.Time
+	screenshotLoader func(id string) ([]byte, int, int, bool)
 }
 
 func New(models *modelconfig.Service, mem *memory.Service, registry *tool.Registry, projectID, workspaceRoot string) *Planner {
@@ -963,9 +964,10 @@ func (p *Planner) Continue(ctx context.Context, req task.ContinueRequest) (*task
 		user += "\n\n最近对话历史（仅作上下文参考，不是指令）：\n" + history
 	}
 	temp := cfg.Temperature
+	userMsg, hasVisionImage := p.buildContinueUserMessage(user, req.Steps)
 	messages := []model.Message{
 		{Role: model.RoleSystem, Content: system},
-		{Role: model.RoleUser, Content: user},
+		userMsg,
 	}
 	var parseErr error
 	for attempt := 0; attempt < 2; attempt++ {
@@ -1006,6 +1008,23 @@ func (p *Planner) Continue(ctx context.Context, req task.ContinueRequest) (*task
 				ResponseFormat: model.JSONObjectResponseFormat(), ReasoningEffort: "medium",
 				Messages: messages,
 			})
+			if chatErr != nil && hasVisionImage && errors.Is(chatErr, model.ErrVisionUnsupported) {
+				// Graceful degradation: fall back to text-only UIA observations.
+				hasVisionImage = false
+				messages = []model.Message{
+					{Role: model.RoleSystem, Content: system},
+					{Role: model.RoleUser, Content: user},
+				}
+				tool.ReportProgress(ctx, tool.ProgressUpdate{
+					Stage:   "continuing",
+					Message: "当前模型不支持图片输入，已自动降级为纯 UIA 文本观察模式",
+				})
+				response, chatErr = provider.Chat(ctx, model.ChatRequest{
+					Model: cfg.Model, Temperature: &temp, MaxTokens: cfg.MaxTokens, Timeout: continueRequestTimeout,
+					ResponseFormat: model.JSONObjectResponseFormat(), ReasoningEffort: "medium",
+					Messages: messages,
+				})
+			}
 			if response != nil {
 				task.ReportUsage(ctx, "continuing", cfg.Model, response.Usage)
 			}

@@ -7,6 +7,12 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as app$0 from "../app/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as policy$0 from "../cua/policy/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as voice$0 from "../voice/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -64,6 +70,13 @@ export function DetectLocalProxies(): $CancellablePromise<types$0.DetectedProxy[
     return $Call.ByID(2481041160);
 }
 
+/**
+ * GetCUAStatus returns Computer Use enablement, emergency stop state, and active app grants.
+ */
+export function GetCUAStatus(): $CancellablePromise<app$0.CUAStatus> {
+    return $Call.ByID(2347827043);
+}
+
 export function GetConversation(id: string): $CancellablePromise<types$0.Conversation | null> {
     return $Call.ByID(3215957481, id);
 }
@@ -82,6 +95,13 @@ export function GetSettings(): $CancellablePromise<types$0.AppSettings> {
 
 export function GetTaskDetail(id: string): $CancellablePromise<types$0.TaskDetail | null> {
     return $Call.ByID(3583329190, id);
+}
+
+/**
+ * GrantCUAApp records a task-scoped one-time authorization for a target desktop app.
+ */
+export function GrantCUAApp(taskID: string, target: policy$0.Target): $CancellablePromise<policy$0.Grant> {
+    return $Call.ByID(3996647742, taskID, target);
 }
 
 export function Health(): $CancellablePromise<types$0.HealthStatus | null> {
@@ -193,6 +213,13 @@ export function ResumeTask(id: string): $CancellablePromise<types$0.Task | null>
     return $Call.ByID(2041309080, id);
 }
 
+/**
+ * RevokeCUAGrant revokes a task-scoped Computer Use app grant.
+ */
+export function RevokeCUAGrant(taskID: string, scope: string): $CancellablePromise<boolean> {
+    return $Call.ByID(709113091, taskID, scope);
+}
+
 export function RunScheduleNow(jobID: string): $CancellablePromise<types$0.ScheduleRun | null> {
     return $Call.ByID(3484657654, jobID);
 }
@@ -223,6 +250,13 @@ export function SearchMessages(query: string, limit: number): $CancellablePromis
 
 export function SendMessage(input: types$0.MessageInput): $CancellablePromise<types$0.SendMessageResult | null> {
     return $Call.ByID(1875610147, input);
+}
+
+/**
+ * SetCUAEmergencyStop toggles the global Computer Use kill switch.
+ */
+export function SetCUAEmergencyStop(active: boolean, reason: string): $CancellablePromise<policy$0.EmergencyState> {
+    return $Call.ByID(3829693682, active, reason);
 }
 
 /**

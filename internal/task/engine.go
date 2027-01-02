@@ -174,8 +174,10 @@ type Engine struct {
 	stopped  bool
 	wg       sync.WaitGroup
 
-	notifierMu sync.RWMutex
-	notifier   func(task *types.Task, result *types.TaskResult)
+	notifierMu      sync.RWMutex
+	notifier        func(task *types.Task, result *types.TaskResult)
+	approvalGrantMu sync.RWMutex
+	approvalGrant   func(taskID, toolName string, input json.RawMessage) error
 	// finalizeMu keeps the brief terminal transition together with its
 	// post-finish writes (assistant message/notification). WaitForTerminal uses
 	// a read lock so tests and CLI callers never observe a half-finalized task.
@@ -222,6 +224,14 @@ func (e *Engine) SetNotifier(fn func(task *types.Task, result *types.TaskResult)
 	e.notifierMu.Lock()
 	e.notifier = fn
 	e.notifierMu.Unlock()
+}
+
+// SetApprovalGranter registers an optional hook invoked when a user approves a
+// pending approval card (used to record task-scoped Computer Use app grants).
+func (e *Engine) SetApprovalGranter(fn func(taskID, toolName string, input json.RawMessage) error) {
+	e.approvalGrantMu.Lock()
+	e.approvalGrant = fn
+	e.approvalGrantMu.Unlock()
 }
 
 func (e *Engine) ActiveCount() int { return int(e.activeN.Load()) }

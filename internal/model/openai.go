@@ -243,6 +243,9 @@ func (c *OpenAIClient) open(ctx context.Context, req ChatRequest, stream bool) (
 		apiErr := readHTTPError(resp, op)
 		resp.Body.Close()
 		cancel()
+		if hasImageParts(req.Messages) && isVisionUnsupportedError(apiErr) {
+			return nil, nil, nil, fmt.Errorf("%w: %w", ErrVisionUnsupported, apiErr)
+		}
 		return nil, nil, nil, apiErr
 	}
 	return resp, reqCtx, cancel, nil

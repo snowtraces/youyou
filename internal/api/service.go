@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/snowtraces/youyou/internal/app"
+	cuapolicy "github.com/snowtraces/youyou/internal/cua/policy"
 	"github.com/snowtraces/youyou/internal/model"
 	"github.com/snowtraces/youyou/internal/security"
 	"github.com/snowtraces/youyou/internal/settings"
@@ -657,4 +658,38 @@ func (s *Service) Workspace() (string, error) {
 		return "", err
 	}
 	return s.core.Cfg.WorkspaceRoot, nil
+}
+
+// ---- Computer Use --------------------------------------------------------
+
+// GetCUAStatus returns Computer Use enablement, emergency stop state, and active app grants.
+func (s *Service) GetCUAStatus() (app.CUAStatus, error) {
+	if err := s.requireCore(); err != nil {
+		return app.CUAStatus{}, err
+	}
+	return s.core.CUAStatus(), nil
+}
+
+// SetCUAEmergencyStop toggles the global Computer Use kill switch.
+func (s *Service) SetCUAEmergencyStop(active bool, reason string) (cuapolicy.EmergencyState, error) {
+	if err := s.requireCore(); err != nil {
+		return cuapolicy.EmergencyState{}, err
+	}
+	return s.core.SetCUAEmergencyStop(active, reason), nil
+}
+
+// GrantCUAApp records a task-scoped one-time authorization for a target desktop app.
+func (s *Service) GrantCUAApp(taskID string, target cuapolicy.Target) (cuapolicy.Grant, error) {
+	if err := s.requireCore(); err != nil {
+		return cuapolicy.Grant{}, err
+	}
+	return s.core.GrantCUAApp(taskID, target)
+}
+
+// RevokeCUAGrant revokes a task-scoped Computer Use app grant.
+func (s *Service) RevokeCUAGrant(taskID, scope string) (bool, error) {
+	if err := s.requireCore(); err != nil {
+		return false, err
+	}
+	return s.core.RevokeCUAGrant(taskID, scope), nil
 }

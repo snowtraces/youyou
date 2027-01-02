@@ -1,6 +1,7 @@
 package task
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -260,6 +261,15 @@ func (e *Engine) ApproveApproval(decision types.ApprovalDecision) (*types.Approv
 	if err := e.store.UpdateTaskStep(step); err != nil {
 		e.failTask(task.ID, "审批后更新步骤失败："+err.Error(), types.TaskRunning)
 		return approval, nil
+	}
+	e.approvalGrantMu.RLock()
+	granter := e.approvalGrant
+	e.approvalGrantMu.RUnlock()
+	if granter != nil {
+		rawInput, _ := json.Marshal(step.Input)
+		if grantErr := granter(task.ID, approval.ToolName, rawInput); grantErr != nil {
+			e.logger.Warn("approval granter hook failed", "task_id", task.ID, "tool", approval.ToolName, "error", grantErr)
+		}
 	}
 	e.emitWithSession(task.ID, task.ConversationID, "approval.approved", map[string]any{
 		"approval_id": approval.ID, "task_id": task.ID, "step_id": approval.StepID,

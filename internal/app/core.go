@@ -5,6 +5,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -20,6 +21,9 @@ import (
 	agentruntime "github.com/snowtraces/youyou/internal/agent/runtime"
 	event "github.com/snowtraces/youyou/internal/bus"
 	"github.com/snowtraces/youyou/internal/credential"
+	cuabackend "github.com/snowtraces/youyou/internal/cua/backend"
+	cuapolicy "github.com/snowtraces/youyou/internal/cua/policy"
+	cuatools "github.com/snowtraces/youyou/internal/cua/tools"
 	"github.com/snowtraces/youyou/internal/memory"
 	"github.com/snowtraces/youyou/internal/modelconfig"
 	"github.com/snowtraces/youyou/internal/notification"
@@ -72,6 +76,9 @@ type Core struct {
 	Scheduler     *scheduler.Service
 	Notifications *notification.Service
 	MCP           *mcpclient.Manager
+	CUAGate       *cuapolicy.Gate
+	CUABackend    cuabackend.Backend
+	CUAShots      *cuatools.ScreenshotStore
 
 	webSearch      *websearch.Adapter
 	webFetcher     *websearch.Fetcher
@@ -183,6 +190,34 @@ func New(cfg Config) (*Core, error) {
 	if err := register(external.NewCodex(sec, externalCfg), external.NewDSH(sec, externalCfg)); err != nil {
 		return cleanup(err)
 	}
+	logCUAAudit := func(ev cuapolicy.AuditEvent) {
+		logger.Info("cua.audit",
+			"phase", ev.Phase,
+			"task_id", ev.TaskID,
+			"kind", ev.Kind,
+			"process", ev.Target.ProcessName,
+			"hwnd", ev.Target.HWND,
+			"action", ev.Decision.Action,
+			"rule", ev.Decision.Rule,
+			"text_length", ev.TextLength,
+			"redacted", ev.Decision.Redacted,
+		)
+	}
+	cuaGate := cuapolicy.NewGate(cuapolicy.Hooks{
+		OnSubmit:  logCUAAudit,
+		OnPrepare: logCUAAudit,
+	})
+	cuaBackend := cuabackend.New(cuaGate)
+	cuaShots := cuatools.NewScreenshotStore()
+	cuaToolList := cuatools.NewAll(cuaBackend, cuaShots)
+	for _, adapter := range cuaToolList {
+		if err := register(adapter); err != nil {
+			return cleanup(err)
+		}
+		// Safety default: Computer Use tools are registered but disabled until
+		// explicitly enabled by the user in Settings / Tools.
+		_ = registry.SetEnabled(adapter.Name(), false)
+	}
 	var mcpManager *mcpclient.Manager
 	if mcpConfigs, cfgErr := mcpclient.LoadConfigFile(mcpclient.DefaultConfigPath(absData)); cfgErr != nil {
 		logger.Warn("load MCP configuration failed", "error", cfgErr)
@@ -215,6 +250,7 @@ func New(cfg Config) (*Core, error) {
 		return current.MemoryAutoConsolidate == nil || *current.MemoryAutoConsolidate
 	})
 	plannerSvc := planner.New(modelsSvc, memorySvc, registry, projectID, cfg.WorkspaceRoot)
+	plannerSvc.SetScreenshotLoader(cuaShots.Get)
 
 	engineCfg := task.DefaultConfig()
 	if appSettings.MaxConcurrentTasks > 0 {
@@ -224,6 +260,28 @@ func New(cfg Config) (*Core, error) {
 		engineCfg.MaxTaskSteps = appSettings.MaxTaskSteps
 	}
 	engine := task.NewEngine(store, registry, sec, bus, plannerSvc, logger, engineCfg, workspaces)
+	engine.SetApprovalGranter(func(taskID, toolName string, input json.RawMessage) error {
+		if !strings.HasPrefix(toolName, "computer.") {
+			return nil
+		}
+		var args struct {
+			HWND uint64 `json:"hwnd"`
+		}
+		if err := json.Unmarshal(input, &args); err != nil || args.HWND == 0 {
+			return nil
+		}
+		wins, err := cuaBackend.ListWindows(context.Background(), cuabackend.WindowFilter{Limit: 100})
+		if err != nil {
+			return err
+		}
+		for _, w := range wins {
+			if w.HWND == args.HWND {
+				_, err := cuaGate.GrantApp(taskID, w.ToTarget())
+				return err
+			}
+		}
+		return nil
+	})
 	if err := register(toolrecords.NewTaskList(engine)); err != nil {
 		return cleanup(err)
 	}
@@ -260,6 +318,12 @@ func New(cfg Config) (*Core, error) {
 		if err := memoryAuto.QueueTask(t); err != nil {
 			logger.Warn("queue proactive memory extraction failed", "task_id", t.ID, "error", err)
 		}
+		// Always revoke task-scoped CUA grants and clear temporary screenshots
+		// as soon as a task reaches a terminal state.
+		if removed := cuaGate.RevokeTask(t.ID); removed > 0 {
+			logger.Info("cua.grants.revoked_on_terminal", "task_id", t.ID, "count", removed)
+		}
+		cuaShots.ClearTask(t.ID)
 	})
 
 	voiceCfg := voice.Config{
@@ -279,7 +343,9 @@ func New(cfg Config) (*Core, error) {
 		Cfg: cfg, Logger: logger, Store: store, Bus: bus, Security: sec, Registry: registry,
 		Settings: settingsSvc, Memory: memorySvc, MemoryAuto: memoryAuto, Models: modelsSvc, Credentials: cfg.Credentials,
 		Voice: voiceMgr, Planner: plannerSvc, Engine: engine, Chat: chatSvc,
-		Notifications: notificationSvc, MCP: mcpManager, startedAt: types.NowMS(),
+		Notifications: notificationSvc, MCP: mcpManager,
+		CUAGate: cuaGate, CUABackend: cuaBackend, CUAShots: cuaShots,
+		startedAt: types.NowMS(),
 		webSearch: webSearch, webFetcher: webFetcher,
 	}
 	core.Scheduler = scheduler.NewService(store, engine, bus, logger)
@@ -426,6 +492,71 @@ func (c *Core) TranscribeWAV(ctx context.Context, wav []byte) (string, error) {
 		return "", errors.New("录音过长，请分段输入")
 	}
 	return c.Voice.TranscribeWAV(ctx, wav)
+}
+
+// CUAStatus reports the current Computer Use runtime status, kill switch state,
+// and active task-scoped app grants.
+type CUAStatus struct {
+	Enabled       bool                     `json:"enabled"`
+	EmergencyStop cuapolicy.EmergencyState `json:"emergency_stop"`
+	Grants        []cuapolicy.Grant        `json:"grants"`
+}
+
+func (c *Core) CUAStatus() CUAStatus {
+	enabled := c.Registry != nil && c.Registry.IsEnabled("computer.list_windows")
+	var estop cuapolicy.EmergencyState
+	var grants []cuapolicy.Grant
+	if c.CUAGate != nil {
+		estop = c.CUAGate.EmergencyStop()
+		grants = c.CUAGate.ListGrants("")
+	}
+	if grants == nil {
+		grants = []cuapolicy.Grant{}
+	}
+	return CUAStatus{
+		Enabled:       enabled,
+		EmergencyStop: estop,
+		Grants:        grants,
+	}
+}
+
+func (c *Core) SetCUAEmergencyStop(active bool, reason string) cuapolicy.EmergencyState {
+	if c.CUAGate == nil {
+		return cuapolicy.EmergencyState{}
+	}
+	state := c.CUAGate.SetEmergencyStop(active, reason)
+	c.Bus.Publish(events.New("cua.estop", "", "", map[string]any{
+		"active": state.Active,
+		"reason": state.Reason,
+	}))
+	return state
+}
+
+func (c *Core) GrantCUAApp(taskID string, target cuapolicy.Target) (cuapolicy.Grant, error) {
+	if c.CUAGate == nil {
+		return cuapolicy.Grant{}, errors.New("CUA 策略服务未初始化")
+	}
+	grant, err := c.CUAGate.GrantApp(taskID, target)
+	if err != nil {
+		return cuapolicy.Grant{}, err
+	}
+	c.Bus.Publish(events.New("cua.grant", taskID, "", map[string]any{
+		"scope":        grant.Scope,
+		"process_name": grant.ProcessName,
+		"window_title": grant.WindowTitle,
+	}))
+	return grant, nil
+}
+
+func (c *Core) RevokeCUAGrant(taskID, scope string) bool {
+	if c.CUAGate == nil {
+		return false
+	}
+	ok := c.CUAGate.RevokeGrant(taskID, scope)
+	if ok {
+		c.Bus.Publish(events.New("cua.grant.revoked", taskID, "", map[string]any{"scope": scope}))
+	}
+	return ok
 }
 
 func (c *Core) Health() types.HealthStatus {

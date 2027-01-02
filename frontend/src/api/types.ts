@@ -87,6 +87,37 @@ export const SCHEDULE_TYPE_LABELS: Record<string, string> = {
   interval: "固定间隔",
 };
 
+/** Computer Use target app metadata for one-time task-scoped grants. */
+export interface CUATarget {
+  process_name: string;
+  process_path?: string;
+  pid?: number;
+  window_title?: string;
+  window_class?: string;
+  hwnd?: number;
+}
+
+/** Active task-scoped Computer Use app authorization. */
+export interface CUAGrant {
+  scope: string;
+  task_id: string;
+  process_name: string;
+  process_path?: string;
+  window_title?: string;
+  granted_at: string;
+}
+
+/** Runtime status snapshot returned by GetCUAStatus. */
+export interface CUAStatus {
+  enabled: boolean;
+  emergency_stop: {
+    active: boolean;
+    reason?: string;
+    updated_at?: string;
+  };
+  grants: CUAGrant[];
+}
+
 export const TERMINAL_TASK_STATUSES = new Set(["COMPLETED", "FAILED", "CANCELLED"]);
 export const ACTIVE_TASK_STATUSES = new Set([
   "PENDING",

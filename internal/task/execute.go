@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	cuapolicy "github.com/snowtraces/youyou/internal/cua/policy"
 	"github.com/snowtraces/youyou/internal/security"
 	"github.com/snowtraces/youyou/internal/storage"
 	"github.com/snowtraces/youyou/internal/tool"
@@ -239,6 +240,14 @@ func (e *Engine) executePlan(ctx context.Context, taskID string) {
 	}
 }
 
+func isPolicyApprovalRequired(res *types.ToolResult) bool {
+	if res == nil || res.Data == nil {
+		return false
+	}
+	action, _ := res.Data["policy_action"].(string)
+	return action == "approve"
+}
+
 func (e *Engine) runStep(ctx context.Context, task *types.Task, step *types.TaskStep) stepOutcome {
 	verifiedWorkspace, err := e.workspaces.ValidateBound(task.Workspace)
 	if err != nil {
@@ -247,6 +256,7 @@ func (e *Engine) runStep(ctx context.Context, task *types.Task, step *types.Task
 	}
 	task.Workspace = verifiedWorkspace
 	scopedCtx := security.WithWorkspace(ctx, task.Workspace)
+	scopedCtx = cuapolicy.WithTaskID(scopedCtx, task.ID)
 	for {
 		if e.isStopping() || ctx.Err() != nil {
 			return outcomeStopped
@@ -394,6 +404,22 @@ func (e *Engine) runStep(ctx context.Context, task *types.Task, step *types.Task
 			e.emitWithSession(task.ID, task.ConversationID, "tool.completed", payload)
 			e.emitWithSession(task.ID, task.ConversationID, "task.step.completed", payload)
 			return outcomeSuccess
+		}
+
+		if !result.Success && approved == nil && isPolicyApprovalRequired(result) {
+			risk := decision.Risk
+			if rn, ok := result.Data["risk_level"].(string); ok && rn == "L4" {
+				risk = types.RiskL4
+			} else if rn == "L3" {
+				risk = types.RiskL3
+			}
+			rule, _ := result.Data["policy_rule"].(string)
+			return e.requestApproval(task, step, raw, security.Decision{
+				Action: security.ActionRequireApproval,
+				Risk:   risk,
+				Rule:   rule,
+				Reason: result.Error,
+			})
 		}
 
 		errorMessage := strings.TrimSpace(result.Error)

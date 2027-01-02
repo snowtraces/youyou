@@ -1793,4 +1793,82 @@ export class MockBackend implements YouyouClient, YouyouApi {
     await delay(80);
     return clone(this.s.devices);
   }
+
+  // ---------------------------------------------------------------------------
+  // Computer Use (mock state)
+  // ---------------------------------------------------------------------------
+
+  private cuaEstop: { active: boolean; reason?: string; updated_at?: string } = { active: false };
+  private cuaGrants: Array<{
+    scope: string;
+    task_id: string;
+    process_name: string;
+    process_path?: string;
+    window_title?: string;
+    granted_at: string;
+  }> = [];
+
+  async GetCUAStatus(): Promise<{
+    enabled: boolean;
+    emergency_stop: { active: boolean; reason?: string; updated_at?: string };
+    grants: Array<{
+      scope: string;
+      task_id: string;
+      process_name: string;
+      process_path?: string;
+      window_title?: string;
+      granted_at: string;
+    }>;
+  }> {
+    await delay(60);
+    const enabled = this.s.tools.some((item) => item.name === "computer.list_windows" && item.enabled);
+    return {
+      enabled,
+      emergency_stop: { ...this.cuaEstop },
+      grants: this.cuaGrants.map((g) => ({ ...g })),
+    };
+  }
+
+  async SetCUAEmergencyStop(active: boolean, reason: string): Promise<{ active: boolean; reason?: string; updated_at?: string }> {
+    await delay(60);
+    this.cuaEstop = { active, reason: reason.trim() || undefined, updated_at: new Date().toISOString() };
+    this.publish("cua.estop", { active: this.cuaEstop.active, reason: this.cuaEstop.reason });
+    return { ...this.cuaEstop };
+  }
+
+  async GrantCUAApp(
+    taskID: string,
+    target: { process_name: string; process_path?: string; window_title?: string },
+  ): Promise<{
+    scope: string;
+    task_id: string;
+    process_name: string;
+    process_path?: string;
+    window_title?: string;
+    granted_at: string;
+  }> {
+    await delay(60);
+    const appKey = (target.process_path || target.process_name || "unknown").toLowerCase();
+    const scope = `task:${taskID}|app:${appKey}`;
+    const grant = {
+      scope,
+      task_id: taskID,
+      process_name: target.process_name.toLowerCase(),
+      process_path: target.process_path,
+      window_title: target.window_title,
+      granted_at: new Date().toISOString(),
+    };
+    this.cuaGrants = [...this.cuaGrants.filter((g) => g.scope !== scope), grant];
+    this.publish("cua.grant", { scope, process_name: grant.process_name }, taskID);
+    return { ...grant };
+  }
+
+  async RevokeCUAGrant(taskID: string, scope: string): Promise<boolean> {
+    await delay(60);
+    const before = this.cuaGrants.length;
+    this.cuaGrants = this.cuaGrants.filter((g) => !(g.task_id === taskID && g.scope === scope));
+    const removed = this.cuaGrants.length < before;
+    if (removed) this.publish("cua.grant.revoked", { scope }, taskID);
+    return removed;
+  }
 }

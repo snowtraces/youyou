@@ -9,11 +9,18 @@ package model
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 )
+
+// ErrVisionUnsupported indicates the configured model endpoint rejected image
+// content parts (e.g. a text-only model). Callers can fall back to text-only
+// UI Automation observations when errors.Is(err, ErrVisionUnsupported) is true.
+var ErrVisionUnsupported = errors.New("model: vision/image input is not supported")
 
 const maxErrorDetailBytes = 2048
 
@@ -44,16 +51,100 @@ const (
 	RoleTool      Role = "tool"
 )
 
+// ContentPartType identifies an element of a multimodal message payload.
+type ContentPartType string
+
+const (
+	ContentPartText     ContentPartType = "text"
+	ContentPartImageURL ContentPartType = "image_url"
+)
+
+// ImageURL mirrors the OpenAI-compatible image_url content part.
+type ImageURL struct {
+	URL    string `json:"url"`
+	Detail string `json:"detail,omitempty"` // "low", "high", "auto"
+}
+
+// ContentPart is one element of a multimodal chat message.
+type ContentPart struct {
+	Type     ContentPartType `json:"type"`
+	Text     string          `json:"text,omitempty"`
+	ImageURL *ImageURL       `json:"image_url,omitempty"`
+}
+
 // Message is one entry of the chat history sent to an OpenAI-compatible
 // endpoint. Tool call messages are optional: an assistant message may carry
 // ToolCalls (with empty Content), and a following tool message carries the
 // ToolCallID it answers.
+//
+// When Parts is empty, MarshalJSON emits "content" as a plain JSON string to
+// preserve full compatibility with text-only model servers. When Parts is
+// non-empty, MarshalJSON emits an OpenAI-compatible array of ContentPart items.
 type Message struct {
-	Role       Role       `json:"role"`
-	Content    string     `json:"content"`
-	Name       string     `json:"name,omitempty"`
-	ToolCallID string     `json:"tool_call_id,omitempty"`
-	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
+	Role       Role          `json:"role"`
+	Content    string        `json:"content"`
+	Parts      []ContentPart `json:"-"`
+	Name       string        `json:"name,omitempty"`
+	ToolCallID string        `json:"tool_call_id,omitempty"`
+	ToolCalls  []ToolCall    `json:"tool_calls,omitempty"`
+}
+
+// MarshalJSON keeps text-only messages serialized as a string while allowing
+// multimodal messages carrying Parts to emit an array of content parts.
+func (m Message) MarshalJSON() ([]byte, error) {
+	type wireMessage struct {
+		Role       Role       `json:"role"`
+		Content    any        `json:"content"`
+		Name       string     `json:"name,omitempty"`
+		ToolCallID string     `json:"tool_call_id,omitempty"`
+		ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
+	}
+	content := any(m.Content)
+	if len(m.Parts) > 0 {
+		content = m.Parts
+	}
+	return json.Marshal(wireMessage{
+		Role:       m.Role,
+		Content:    content,
+		Name:       m.Name,
+		ToolCallID: m.ToolCallID,
+		ToolCalls:  m.ToolCalls,
+	})
+}
+
+// UnmarshalJSON decodes either a plain string or an array of ContentPart items.
+func (m *Message) UnmarshalJSON(data []byte) error {
+	type wireMessage struct {
+		Role       Role            `json:"role"`
+		Content    json.RawMessage `json:"content"`
+		Name       string          `json:"name,omitempty"`
+		ToolCallID string          `json:"tool_call_id,omitempty"`
+		ToolCalls  []ToolCall      `json:"tool_calls,omitempty"`
+	}
+	var wire wireMessage
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	m.Role = wire.Role
+	m.Name = wire.Name
+	m.ToolCallID = wire.ToolCallID
+	m.ToolCalls = wire.ToolCalls
+	m.Content = ""
+	m.Parts = nil
+
+	trimmed := strings.TrimSpace(string(wire.Content))
+	if trimmed == "" || trimmed == "null" {
+		return nil
+	}
+	if strings.HasPrefix(trimmed, "[") {
+		var parts []ContentPart
+		if err := json.Unmarshal(wire.Content, &parts); err != nil {
+			return err
+		}
+		m.Parts = parts
+		return nil
+	}
+	return json.Unmarshal(wire.Content, &m.Content)
 }
 
 // ToolCall is a function call requested by the model in a chat response or
