@@ -259,6 +259,71 @@ func TestTaskGeneratedFilesIncludeHTMLAndDeclaredDeliverable(t *testing.T) {
 	}
 }
 
+func TestTaskGeneratedFilesExcludesDeletedIntermediateFile(t *testing.T) {
+	_, core, workspaceRoot := newAPIHarness(t)
+	taskID := "task-deleted-patch"
+	taskWorkspace := filepath.Join(workspaceRoot, taskID)
+	if err := os.MkdirAll(taskWorkspace, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	finalHTML := filepath.Join(taskWorkspace, "report.html")
+	patchHTML := filepath.Join(taskWorkspace, "_q4_section_patch.html")
+	if err := os.WriteFile(finalHTML, []byte("<!doctype html><html><body>final</body></html>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// patchHTML was written during the task and then removed before completion.
+	task := &types.Task{
+		ID: taskID, Title: "生成信息图", Description: "生成最终 HTML",
+		Status: types.TaskCompleted, Source: "chat", TaskType: "chat", Workspace: taskWorkspace,
+		CreatedAt: types.NowMS() - 1000, UpdatedAt: types.NowMS(), CompletedAt: types.NowMS(),
+	}
+	if err := core.Store.CreateTask(task); err != nil {
+		t.Fatal(err)
+	}
+	steps := []types.TaskStep{
+		{
+			ID: "step-write-final", TaskID: task.ID, Sequence: 1, Title: "写入最终 HTML",
+			StepType: "tool", ToolName: "filesystem.write", Status: types.StepCompleted,
+			Input: map[string]any{"path": finalHTML}, ExecutionID: "exec-write-final", Attempt: 1,
+		},
+		{
+			ID: "step-write-patch", TaskID: task.ID, Sequence: 2, Title: "写入临时补丁",
+			StepType: "tool", ToolName: "filesystem.write", Status: types.StepCompleted,
+			Input: map[string]any{"path": patchHTML}, ExecutionID: "exec-write-patch", Attempt: 1,
+		},
+	}
+	if err := core.Store.ReplacePlan(task.ID, &types.Plan{
+		Goal:        "生成 HTML 信息图",
+		Deliverable: &types.Deliverable{Path: "report.html"},
+	}, steps); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range []struct {
+		id, stepID, path string
+	}{
+		{"exec-write-final", "step-write-final", finalHTML},
+		{"exec-write-patch", "step-write-patch", patchHTML},
+	} {
+		if err := core.Store.CreateToolExecution(&types.ToolExecution{
+			ID: item.id, TaskID: task.ID, StepID: item.stepID,
+			ToolName: "filesystem.write", Status: "succeeded",
+			Input:     map[string]any{"path": item.path},
+			Output:    map[string]any{"success": true, "data": map[string]any{"path": item.path}},
+			StartedAt: task.CreatedAt, CompletedAt: task.CompletedAt,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	detail, err := NewService(core).GetTaskDetail(task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(detail.GeneratedFiles) != 1 || detail.GeneratedFiles[0] != finalHTML {
+		t.Fatalf("generated files = %v, want only existing final HTML %q", detail.GeneratedFiles, finalHTML)
+	}
+}
+
 func TestAPIToolToggleAndScheduleLifecycle(t *testing.T) {
 	svc, core, _ := newAPIHarness(t)
 	tools, err := svc.SetToolEnabled("filesystem.search", false)

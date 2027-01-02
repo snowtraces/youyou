@@ -25,6 +25,12 @@ func taskGeneratedFiles(detail *types.TaskDetail, policy security.Policy) ([]str
 		if path == "" {
 			continue
 		}
+		if !filepath.IsAbs(path) && strings.TrimSpace(detail.Task.Workspace) != "" {
+			path = filepath.Join(detail.Task.Workspace, path)
+		}
+		if info, statErr := os.Stat(path); statErr != nil || !info.Mode().IsRegular() {
+			continue
+		}
 		addGeneratedPath(recorded, path)
 		if isFinalArtifact(path) {
 			addGeneratedPath(artifacts, path)
