@@ -15,6 +15,7 @@ import (
 
 	"github.com/snowtraces/youyou/internal/model"
 	"github.com/snowtraces/youyou/internal/storage"
+	"github.com/snowtraces/youyou/pkg/events"
 	"github.com/snowtraces/youyou/pkg/types"
 )
 
@@ -998,7 +999,7 @@ func (c *Consolidator) applyUpdate(target *types.Memory, ac *autoCandidate, rela
 	c.svc.addEvidence(updated.ID, ac.Evidence, now)
 	c.svc.markMemoryDirty(&old, true, now)
 	c.svc.markMemoryDirty(&updated, true, now)
-	c.svc.publish("memory.updated", &updated)
+	c.svc.publish(events.TypeMemoryUpdated, &updated)
 	c.svc.publishTree(updated.MemoryType, updated.ScopeID)
 	return &updated, nil
 }

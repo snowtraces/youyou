@@ -20,6 +20,7 @@ import (
 	"github.com/snowtraces/youyou/internal/security"
 	"github.com/snowtraces/youyou/internal/settings"
 	"github.com/snowtraces/youyou/internal/task"
+	"github.com/snowtraces/youyou/internal/tool"
 	"github.com/snowtraces/youyou/internal/voice"
 	"github.com/snowtraces/youyou/pkg/types"
 )
@@ -288,7 +289,7 @@ func (s *Service) OpenTaskGeneratedFile(taskID, path string, reveal bool) error 
 }
 
 func executionGeneratedPath(execution types.ToolExecution) string {
-	if execution.ToolName != "filesystem.write" || !strings.EqualFold(execution.Status, "succeeded") && !strings.EqualFold(execution.Status, "completed") {
+	if execution.ToolName != tool.FilesystemWrite || !strings.EqualFold(execution.Status, "succeeded") && !strings.EqualFold(execution.Status, "completed") {
 		return ""
 	}
 	if output, ok := execution.Output.(*types.ToolResult); ok && output != nil && output.Data != nil {

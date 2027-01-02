@@ -390,7 +390,7 @@ func (s *Service) createFact(input types.MemoryInput, primarySourceType, primary
 	}
 	s.addEvidence(memory.ID, evidence, now)
 	s.markMemoryDirty(memory, false, now)
-	s.publish("memory.created", memory)
+	s.publish(events.TypeMemoryCreated, memory)
 	s.publishTree(memory.MemoryType, memory.ScopeID)
 	return memory, nil
 }
@@ -493,7 +493,7 @@ func (s *Service) Update(input types.MemoryInput) (*types.Memory, error) {
 	}
 	s.markMemoryDirty(&old, true, now)
 	s.markMemoryDirty(existing, true, now)
-	s.publish("memory.updated", existing)
+	s.publish(events.TypeMemoryUpdated, existing)
 	s.publishTree(existing.MemoryType, existing.ScopeID)
 	return existing, nil
 }
@@ -507,7 +507,7 @@ func (s *Service) Delete(id string) error {
 		return err
 	}
 	s.markMemoryDirty(existing, true, types.NowMS())
-	s.publish("memory.deleted", existing)
+	s.publish(events.TypeMemoryDeleted, existing)
 	s.publishTree(existing.MemoryType, existing.ScopeID)
 	return nil
 }
@@ -1032,7 +1032,7 @@ func (s *Service) publishTreeName(scopeType, scopeID string) {
 	if s.bus == nil {
 		return
 	}
-	s.bus.Publish(events.New("memory.tree.updated", "", "", map[string]any{
+	s.bus.Publish(events.New(events.TypeMemoryTreeUpdated, "", "", map[string]any{
 		"scope_type": scopeType, "scope_id": scopeID,
 	}))
 }

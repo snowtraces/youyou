@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/snowtraces/youyou/internal/tool"
 	"github.com/snowtraces/youyou/pkg/types"
 )
 
@@ -215,7 +216,7 @@ func (e *Engine) continueOrFinalize(ctx context.Context, taskID string) {
 
 func stepInvocationKey(toolName string, input map[string]any) string {
 	normalized := input
-	if toolName == "filesystem.list" && input != nil {
+	if toolName == tool.FilesystemList && input != nil {
 		// Normalize optional defaults so {"path":".","recursive":false} and
 		// {"path":".","recursive":false,"max_entries":100} deduplicate.
 		copyMap := make(map[string]any, len(input))
@@ -251,8 +252,8 @@ func stepInvocationKey(toolName string, input map[string]any) string {
 // the same read after a write/shell step is allowed because the state changed.
 func readOnlyInvocation(toolName string) bool {
 	switch toolName {
-	case "filesystem.read", "filesystem.list", "filesystem.search", "filesystem.stat",
-		"web.search", "web.fetch", "memory.list", "task.list", "schedule.list":
+	case tool.FilesystemRead, tool.FilesystemList, tool.FilesystemSearch, tool.FilesystemStat,
+		tool.WebSearch, tool.WebFetch, tool.MemoryList, tool.TaskList, tool.ScheduleList:
 		return true
 	default:
 		return false
@@ -270,7 +271,7 @@ func filterDuplicateFollowUps(existing, candidates []types.TaskStep) []types.Tas
 	for _, step := range existing {
 		if step.Status == types.StepCompleted {
 			history = append(history, step)
-			if step.ToolName == "web.fetch" {
+			if step.ToolName == tool.WebFetch {
 				if u, maxChars := fetchCallKey(step.Input); u != "" {
 					if maxChars > fetchedURLs[u] {
 						fetchedURLs[u] = maxChars
@@ -281,7 +282,7 @@ func filterDuplicateFollowUps(existing, candidates []types.TaskStep) []types.Tas
 	}
 	accepted := make([]types.TaskStep, 0, len(candidates))
 	for _, candidate := range candidates {
-		if candidate.ToolName == "web.fetch" {
+		if candidate.ToolName == tool.WebFetch {
 			if u, maxChars := fetchCallKey(candidate.Input); u != "" {
 				if prevMax, seen := fetchedURLs[u]; seen && maxChars <= prevMax {
 					continue

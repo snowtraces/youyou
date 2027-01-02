@@ -8,11 +8,11 @@ import (
 	"time"
 
 	"github.com/snowtraces/youyou/internal/security"
+	"github.com/snowtraces/youyou/internal/tool"
 	"github.com/snowtraces/youyou/pkg/types"
 )
 
 const (
-	dshToolName       = "dsh.delegate"
 	dshDefaultCommand = "dsh"
 )
 
@@ -30,7 +30,7 @@ func NewDSH(sec *security.Service, cfg Config) *DSH {
 	return &DSH{runtime: newRuntime("dsh", "DSH", sec, cfg, "auto", false, buildDSHInvocation)}
 }
 
-func (a *DSH) Name() string { return dshToolName }
+func (a *DSH) Name() string { return tool.DSHDelegate }
 
 // Available reports whether the configured DSH executable can be resolved.
 func (a *DSH) Available() bool {

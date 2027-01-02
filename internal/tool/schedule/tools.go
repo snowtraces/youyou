@@ -12,6 +12,7 @@ import (
 	"time"
 
 	corescheduler "github.com/snowtraces/youyou/internal/scheduler"
+	"github.com/snowtraces/youyou/internal/tool"
 	"github.com/snowtraces/youyou/pkg/types"
 )
 
@@ -23,10 +24,10 @@ type Adapter struct {
 
 func NewAll(get func() *corescheduler.Service) []*Adapter {
 	return []*Adapter{
-		{name: "schedule.create", risk: types.RiskL1, get: get},
-		{name: "schedule.list", risk: types.RiskL0, get: get},
-		{name: "schedule.set_enabled", risk: types.RiskL1, get: get},
-		{name: "schedule.delete", risk: types.RiskL2, get: get},
+		{name: tool.ScheduleCreate, risk: types.RiskL1, get: get},
+		{name: tool.ScheduleList, risk: types.RiskL0, get: get},
+		{name: tool.ScheduleSetEnabled, risk: types.RiskL1, get: get},
+		{name: tool.ScheduleDelete, risk: types.RiskL2, get: get},
 	}
 }
 
@@ -34,13 +35,13 @@ func (a *Adapter) Name() string { return a.name }
 
 func (a *Adapter) Description() string {
 	switch a.name {
-	case "schedule.create":
+	case tool.ScheduleCreate:
 		return "Create a persistent job in YOUYOU's built-in scheduler. Use this for reminders, daily/weekly/interval reports and other future tasks. Do NOT use Windows Task Scheduler, schtasks, Register-ScheduledTask or write a separate scheduling script. Daily/weekly jobs use time_of_day HH:MM; one-time jobs use run_at (RFC3339). Returns the job id and next run time."
-	case "schedule.list":
+	case tool.ScheduleList:
 		return "List YOUYOU built-in scheduled jobs with id, state, schedule specification, next run time and prompt. Read-only and automatically allowed."
-	case "schedule.set_enabled":
+	case tool.ScheduleSetEnabled:
 		return "Enable or disable an existing YOUYOU scheduled job by id."
-	case "schedule.delete":
+	case tool.ScheduleDelete:
 		return "Delete an existing YOUYOU scheduled job by id."
 	default:
 		return "Manage YOUYOU scheduled jobs"
@@ -49,7 +50,7 @@ func (a *Adapter) Description() string {
 
 func (a *Adapter) RiskLevel() types.RiskLevel { return a.risk }
 func (a *Adapter) Timeout() time.Duration     { return 15 * time.Second }
-func (a *Adapter) Idempotent() bool           { return a.name == "schedule.list" }
+func (a *Adapter) Idempotent() bool           { return a.name == tool.ScheduleList }
 func (a *Adapter) OutputSchema() map[string]any {
 	return map[string]any{"type": "object"}
 }
@@ -65,7 +66,7 @@ func objectSchema(properties map[string]any, required []any) map[string]any {
 
 func (a *Adapter) InputSchema() map[string]any {
 	switch a.name {
-	case "schedule.create":
+	case tool.ScheduleCreate:
 		return objectSchema(map[string]any{
 			"name":             map[string]any{"type": "string", "minLength": 1, "maxLength": 100},
 			"prompt":           map[string]any{"type": "string", "minLength": 1, "maxLength": 4000},
@@ -78,16 +79,16 @@ func (a *Adapter) InputSchema() map[string]any {
 			"catchup_policy":   map[string]any{"type": "string", "enum": []any{"all", "skip", "latest"}, "description": "Missed-run policy; defaults to skip."},
 			"enabled":          map[string]any{"type": "boolean", "description": "Defaults to true."},
 		}, []any{"name", "prompt", "schedule_type"})
-	case "schedule.list":
+	case tool.ScheduleList:
 		return objectSchema(map[string]any{
 			"limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 100},
 		}, []any{})
-	case "schedule.set_enabled":
+	case tool.ScheduleSetEnabled:
 		return objectSchema(map[string]any{
 			"id":      map[string]any{"type": "string", "minLength": 1, "maxLength": 128},
 			"enabled": map[string]any{"type": "boolean"},
 		}, []any{"id", "enabled"})
-	case "schedule.delete":
+	case tool.ScheduleDelete:
 		return objectSchema(map[string]any{
 			"id": map[string]any{"type": "string", "minLength": 1, "maxLength": 128},
 		}, []any{"id"})
@@ -105,13 +106,13 @@ func (a *Adapter) Execute(ctx context.Context, raw json.RawMessage) (*types.Tool
 		return &types.ToolResult{Success: false, Error: "定时任务服务尚未就绪"}, nil
 	}
 	switch a.name {
-	case "schedule.create":
+	case tool.ScheduleCreate:
 		return a.create(svc, raw)
-	case "schedule.list":
+	case tool.ScheduleList:
 		return a.list(svc, raw)
-	case "schedule.set_enabled":
+	case tool.ScheduleSetEnabled:
 		return a.setEnabled(svc, raw)
-	case "schedule.delete":
+	case tool.ScheduleDelete:
 		return a.delete(svc, raw)
 	default:
 		return &types.ToolResult{Success: false, Error: "未知定时任务操作"}, nil

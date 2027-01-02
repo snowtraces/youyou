@@ -109,7 +109,7 @@ func (e *Engine) streamContext(ctx context.Context, taskID, sessionID string) (c
 		if done {
 			payload["done"] = true
 		}
-		e.publish(events.New("message.stream", taskID, sessionID, payload))
+		e.publish(events.New(events.TypeMessageStream, taskID, sessionID, payload))
 	}
 
 	stopTimerLocked := func() {

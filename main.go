@@ -230,7 +230,7 @@ func runDesktop() error {
 				logger.Warn("mark notification read failed", "id", resp.ID, "error", err)
 			}
 		}
-		core.Bus.Publish(events.New("notification.clicked", taskID, conversationID, map[string]any{
+		core.Bus.Publish(events.New(events.TypeNotificationClicked, taskID, conversationID, map[string]any{
 			"id":              resp.ID,
 			"task_id":         taskID,
 			"task_source":     taskSource,
@@ -310,7 +310,7 @@ func startEventBridge(wailsApp *application.App, core *app.Core, notificationSer
 		defer cancel()
 		for ev := range ch {
 			wailsApp.Event.Emit("youyou:event", ev)
-			if ev.Type == "notification.created" {
+			if ev.Type == events.TypeNotificationCreated {
 				deliverNativeNotification(notificationService, ev, logger)
 			}
 		}

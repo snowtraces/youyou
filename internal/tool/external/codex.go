@@ -7,11 +7,11 @@ import (
 	"time"
 
 	"github.com/snowtraces/youyou/internal/security"
+	"github.com/snowtraces/youyou/internal/tool"
 	"github.com/snowtraces/youyou/pkg/types"
 )
 
 const (
-	codexToolName        = "codex.delegate"
 	codexDefaultCommand  = "codex"
 	codexReadOnlySetting = `sandbox_mode="read-only"`
 )
@@ -31,7 +31,7 @@ func NewCodex(sec *security.Service, cfg Config) *Codex {
 	return &Codex{runtime: newRuntime("codex", "Codex", sec, cfg, "json", true, buildCodexInvocation)}
 }
 
-func (a *Codex) Name() string { return codexToolName }
+func (a *Codex) Name() string { return tool.CodexDelegate }
 
 // Available reports whether the configured Codex executable can be resolved.
 func (a *Codex) Available() bool {

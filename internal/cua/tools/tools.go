@@ -164,7 +164,7 @@ func NewAll(b backend.Backend, shots *ScreenshotStore) []tool.Tool {
 
 type listWindowsTool struct{ b backend.Backend }
 
-func (t *listWindowsTool) Name() string        { return "computer.list_windows" }
+func (t *listWindowsTool) Name() string        { return tool.ComputerListWindows }
 func (t *listWindowsTool) Description() string { return "Enumerate visible top-level desktop windows with process name, PID, HWND, title, bounds and DPI scale." }
 func (t *listWindowsTool) InputSchema() map[string]any { return listWindowsSchema() }
 func (t *listWindowsTool) OutputSchema() map[string]any { return genericOutputSchema() }
@@ -193,7 +193,7 @@ func (t *listWindowsTool) Execute(ctx context.Context, raw json.RawMessage) (*ty
 
 type inspectTreeTool struct{ b backend.Backend }
 
-func (t *inspectTreeTool) Name() string        { return "computer.inspect_tree" }
+func (t *inspectTreeTool) Name() string        { return tool.ComputerInspectTree }
 func (t *inspectTreeTool) Description() string { return "Inspect the bounded Windows UI Automation control tree of a target window. Prefer this over screenshot + coordinate clicking." }
 func (t *inspectTreeTool) InputSchema() map[string]any { return inspectTreeSchema() }
 func (t *inspectTreeTool) OutputSchema() map[string]any { return genericOutputSchema() }
@@ -230,7 +230,7 @@ type screenshotTool struct {
 	shots *ScreenshotStore
 }
 
-func (t *screenshotTool) Name() string        { return "computer.screenshot" }
+func (t *screenshotTool) Name() string        { return tool.ComputerScreenshot }
 func (t *screenshotTool) Description() string { return "Capture a PNG screenshot of a target window (preferred), region, or full screen. Returns geometry metadata and a screenshot handle id." }
 func (t *screenshotTool) InputSchema() map[string]any { return screenshotSchema() }
 func (t *screenshotTool) OutputSchema() map[string]any { return genericOutputSchema() }
@@ -266,7 +266,7 @@ func (t *screenshotTool) Execute(ctx context.Context, raw json.RawMessage) (*typ
 
 type elementActionTool struct{ b backend.Backend }
 
-func (t *elementActionTool) Name() string        { return "computer.element_action" }
+func (t *elementActionTool) Name() string        { return tool.ComputerElementAction }
 func (t *elementActionTool) Description() string { return "Perform a UI Automation action (invoke, set_value, toggle, scroll) on a cached element_id without stealing foreground focus." }
 func (t *elementActionTool) InputSchema() map[string]any { return elementActionSchema() }
 func (t *elementActionTool) OutputSchema() map[string]any { return genericOutputSchema() }
@@ -305,7 +305,7 @@ func (t *elementActionTool) Execute(ctx context.Context, raw json.RawMessage) (*
 
 type clickTool struct{ b backend.Backend }
 
-func (t *clickTool) Name() string        { return "computer.click" }
+func (t *clickTool) Name() string        { return tool.ComputerClick }
 func (t *clickTool) Description() string { return "Click at window-relative or normalized (0..1) coordinates. Fallback when UI Automation element_action is unavailable." }
 func (t *clickTool) InputSchema() map[string]any { return clickSchema() }
 func (t *clickTool) OutputSchema() map[string]any { return genericOutputSchema() }
@@ -346,7 +346,7 @@ func (t *clickTool) Execute(ctx context.Context, raw json.RawMessage) (*types.To
 
 type typeTextTool struct{ b backend.Backend }
 
-func (t *typeTextTool) Name() string        { return "computer.type_text" }
+func (t *typeTextTool) Name() string        { return tool.ComputerTypeText }
 func (t *typeTextTool) Description() string { return "Type Unicode text into a target window. Sensitive/password targets are always blocked by policy." }
 func (t *typeTextTool) InputSchema() map[string]any { return typeTextSchema() }
 func (t *typeTextTool) OutputSchema() map[string]any { return genericOutputSchema() }
@@ -381,7 +381,7 @@ func (t *typeTextTool) Execute(ctx context.Context, raw json.RawMessage) (*types
 
 type keyComboTool struct{ b backend.Backend }
 
-func (t *keyComboTool) Name() string        { return "computer.key_combo" }
+func (t *keyComboTool) Name() string        { return tool.ComputerKeyCombo }
 func (t *keyComboTool) Description() string { return "Send a keyboard shortcut combination to a target window. Dangerous OS shortcuts are blocked or require L4 approval." }
 func (t *keyComboTool) InputSchema() map[string]any { return keyComboSchema() }
 func (t *keyComboTool) OutputSchema() map[string]any { return genericOutputSchema() }
@@ -416,7 +416,7 @@ func (t *keyComboTool) Execute(ctx context.Context, raw json.RawMessage) (*types
 
 type scrollTool struct{ b backend.Backend }
 
-func (t *scrollTool) Name() string        { return "computer.scroll" }
+func (t *scrollTool) Name() string        { return tool.ComputerScroll }
 func (t *scrollTool) Description() string { return "Scroll vertically within a target window." }
 func (t *scrollTool) InputSchema() map[string]any { return scrollSchema() }
 func (t *scrollTool) OutputSchema() map[string]any { return genericOutputSchema() }
@@ -457,7 +457,7 @@ func (t *scrollTool) Execute(ctx context.Context, raw json.RawMessage) (*types.T
 
 type activateWindowTool struct{ b backend.Backend }
 
-func (t *activateWindowTool) Name() string        { return "computer.activate_window" }
+func (t *activateWindowTool) Name() string        { return tool.ComputerActivateWindow }
 func (t *activateWindowTool) Description() string { return "Bring a target window to the foreground when foreground input is explicitly required." }
 func (t *activateWindowTool) InputSchema() map[string]any { return activateWindowSchema() }
 func (t *activateWindowTool) OutputSchema() map[string]any { return genericOutputSchema() }

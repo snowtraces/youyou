@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/snowtraces/youyou/internal/tool"
 	"github.com/snowtraces/youyou/pkg/types"
 )
 
@@ -171,11 +172,11 @@ func evaluate(policy Policy, input EvaluationInput) Decision {
 	}
 
 	switch input.Tool {
-	case "filesystem.read", "filesystem.list", "filesystem.search", "filesystem.stat",
-		"filesystem.write", "filesystem.delete":
+	case tool.FilesystemRead, tool.FilesystemList, tool.FilesystemSearch, tool.FilesystemStat,
+		tool.FilesystemWrite, tool.FilesystemDelete:
 		rawPath, _ := args["path"].(string)
-		mustExist := input.Tool == "filesystem.read" || input.Tool == "filesystem.list" ||
-			input.Tool == "filesystem.search" || input.Tool == "filesystem.delete"
+		mustExist := input.Tool == tool.FilesystemRead || input.Tool == tool.FilesystemList ||
+			input.Tool == tool.FilesystemSearch || input.Tool == tool.FilesystemDelete
 		resolved, err := resolveWithin(policy, rawPath, mustExist)
 		if err != nil {
 			rule := "path.scope"
@@ -185,7 +186,7 @@ func evaluate(policy Policy, input EvaluationInput) Decision {
 			return Decision{Action: ActionDeny, Risk: risk, Rule: rule, Reason: err.Error()}
 		}
 		decision.ResolvedPath = resolved
-	case "shell.run", "powershell.run":
+	case tool.ShellRun, tool.PowerShellRun:
 		command, _ := args["command"].(string)
 		workDir, _ := args["working_dir"].(string)
 		resolved, err := resolveWithin(policy, workDir, true)

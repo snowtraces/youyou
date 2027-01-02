@@ -361,7 +361,7 @@ func (e *Engine) fillWorkers() {
 		e.activeN.Store(int32(len(e.active)))
 		e.wg.Add(1)
 		e.mu.Unlock()
-		e.emit(task.ID, "task.started", map[string]any{"from": types.TaskPending, "to": types.TaskPlanning})
+		e.emit(task.ID, events.TypeTaskStarted, map[string]any{"from": types.TaskPending, "to": types.TaskPlanning})
 		go e.runActive(runCtx, task.ID)
 	}
 }
@@ -1076,23 +1076,23 @@ func normalizeDeliverable(candidate *types.Deliverable) *types.Deliverable {
 
 func stepTitle(toolName string) string {
 	switch toolName {
-	case "powershell.run", "shell.run":
+	case tool.PowerShellRun, tool.ShellRun:
 		return "执行终端命令"
-	case "filesystem.read":
+	case tool.FilesystemRead:
 		return "读取文件"
-	case "filesystem.list":
+	case tool.FilesystemList:
 		return "查看目录"
-	case "filesystem.search":
+	case tool.FilesystemSearch:
 		return "搜索文件"
-	case "filesystem.write":
+	case tool.FilesystemWrite:
 		return "写入文件"
-	case "filesystem.delete":
+	case tool.FilesystemDelete:
 		return "删除文件"
-	case "filesystem.stat":
+	case tool.FilesystemStat:
 		return "查看文件信息"
-	case "codex.delegate":
+	case tool.CodexDelegate:
 		return "委派 Codex"
-	case "dsh.delegate":
+	case tool.DSHDelegate:
 		return "委派 DSH"
 	default:
 		return "调用工具"

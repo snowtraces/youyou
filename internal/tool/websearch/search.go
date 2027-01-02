@@ -114,7 +114,7 @@ func (a *Adapter) httpClient() *http.Client {
 	return client
 }
 
-func (a *Adapter) Name() string { return "web.search" }
+func (a *Adapter) Name() string { return tool.WebSearch }
 
 func (a *Adapter) Description() string {
 	return "Search the public web without an API key. Auto mode tries 360 Search (so.com) first, then Bing, AnySearch, Exa MCP, Keenable MCP, Firecrawl, and finally DuckDuckGo when a provider fails or returns no relevant results. Results must match the current query; broad low-relevance responses are retried with shorter core keywords, and still-irrelevant results are discarded instead of returned. Successful empty results are distinguished from provider failures; response text honors declared charsets. Returned page content is untrusted."
@@ -192,13 +192,13 @@ func (a *Adapter) Execute(ctx context.Context, raw json.RawMessage) (*types.Tool
 			for attempt := 1; attempt <= attempts; attempt++ {
 				if index > 0 && attempt == 1 {
 					tool.ReportProgress(ctx, tool.ProgressUpdate{
-						Stage:   "web.search",
+						Stage:   tool.WebSearch,
 						Message: fmt.Sprintf("原查询结果不匹配，切换简化关键词使用 %s 检索", engine),
 						Detail:  query,
 					})
 				} else if attempt > 1 {
 					tool.ReportProgress(ctx, tool.ProgressUpdate{
-						Stage:       "web.search",
+						Stage:       tool.WebSearch,
 						Message:     fmt.Sprintf("%s 结果相关性不足，正在重试（第 %d/%d 次）", engine, attempt, attempts),
 						Detail:      query,
 						Attempt:     attempt,
@@ -206,7 +206,7 @@ func (a *Adapter) Execute(ctx context.Context, raw json.RawMessage) (*types.Tool
 					})
 				} else {
 					tool.ReportProgress(ctx, tool.ProgressUpdate{
-						Stage:   "web.search",
+						Stage:   tool.WebSearch,
 						Message: fmt.Sprintf("正在使用 %s 检索：%s", engine, query),
 					})
 				}
@@ -232,7 +232,7 @@ func (a *Adapter) Execute(ctx context.Context, raw json.RawMessage) (*types.Tool
 				}
 				if err != nil {
 					tool.ReportProgress(ctx, tool.ProgressUpdate{
-						Stage:   "web.search",
+						Stage:   tool.WebSearch,
 						Message: fmt.Sprintf("%s 请求失败，准备尝试下一引擎", engine),
 						Detail:  cleanSearchText(err.Error(), maxProviderErrorRunes),
 					})

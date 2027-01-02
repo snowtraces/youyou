@@ -35,7 +35,7 @@ func (s *Service) Create(title, body, kind, taskID string) (*types.Notification,
 		return nil, err
 	}
 	if s.bus != nil {
-		s.bus.Publish(events.New("notification.created", taskID, "", map[string]any{"notification": n}))
+		s.bus.Publish(events.New(events.TypeNotificationCreated, taskID, "", map[string]any{"notification": n}))
 	}
 	return n, nil
 }

@@ -68,7 +68,7 @@ func (s *ChatService) CreateConversation(title string) (*types.Conversation, err
 		return nil, err
 	}
 	if s.bus != nil {
-		s.bus.Publish(events.New("conversation.created", "", conversation.ID, map[string]any{"conversation": conversation}))
+		s.bus.Publish(events.New(events.TypeConversationCreated, "", conversation.ID, map[string]any{"conversation": conversation}))
 	}
 	return conversation, nil
 }
@@ -99,7 +99,7 @@ func (s *ChatService) UpdateConversation(id, title string, pinned bool) (*types.
 		return nil, err
 	}
 	if s.bus != nil {
-		s.bus.Publish(events.New("conversation.updated", "", id, map[string]any{"conversation": conversation}))
+		s.bus.Publish(events.New(events.TypeConversationUpdated, "", id, map[string]any{"conversation": conversation}))
 	}
 	return s.GetConversation(id)
 }
@@ -142,7 +142,7 @@ func (s *ChatService) publishConversationUpdate(id string) (*types.Conversation,
 		return nil, err
 	}
 	if s.bus != nil {
-		s.bus.Publish(events.New("conversation.updated", "", id, map[string]any{"conversation": conversation}))
+		s.bus.Publish(events.New(events.TypeConversationUpdated, "", id, map[string]any{"conversation": conversation}))
 	}
 	return conversation, nil
 }
@@ -180,7 +180,7 @@ func (s *ChatService) DeleteConversation(id string) error {
 		return err
 	}
 	if s.bus != nil {
-		s.bus.Publish(events.New("conversation.deleted", "", id, map[string]any{"conversation_id": id}))
+		s.bus.Publish(events.New(events.TypeConversationDeleted, "", id, map[string]any{"conversation_id": id}))
 	}
 	return nil
 }
@@ -230,7 +230,7 @@ func (s *ChatService) SendMessage(input types.MessageInput) (*types.SendMessageR
 		conversation.UpdatedAt = now
 		_ = s.store.UpdateConversation(conversation)
 		if s.bus != nil {
-			s.bus.Publish(events.New("conversation.updated", "", conversation.ID, map[string]any{"conversation": conversation}))
+			s.bus.Publish(events.New(events.TypeConversationUpdated, "", conversation.ID, map[string]any{"conversation": conversation}))
 		}
 	}
 	taskObj, err := s.engine.CreateTask(task.CreateTaskInput{
@@ -245,7 +245,7 @@ func (s *ChatService) SendMessage(input types.MessageInput) (*types.SendMessageR
 	}
 	userMessage.TaskID = taskObj.ID
 	if s.bus != nil {
-		s.bus.Publish(events.New("message.created", taskObj.ID, conversation.ID, map[string]any{"message": userMessage}))
+		s.bus.Publish(events.New(events.TypeMessageCreated, taskObj.ID, conversation.ID, map[string]any{"message": userMessage}))
 	}
 	return &types.SendMessageResult{UserMessage: *userMessage, Task: *taskObj}, nil
 }

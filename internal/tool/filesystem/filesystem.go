@@ -21,6 +21,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/snowtraces/youyou/internal/security"
+	"github.com/snowtraces/youyou/internal/tool"
 	"github.com/snowtraces/youyou/pkg/types"
 )
 
@@ -31,8 +32,8 @@ type Adapter struct {
 
 func NewAll(sec *security.Service) []*Adapter {
 	names := []string{
-		"filesystem.read", "filesystem.list", "filesystem.search", "filesystem.stat",
-		"filesystem.write", "filesystem.delete",
+		tool.FilesystemRead, tool.FilesystemList, tool.FilesystemSearch, tool.FilesystemStat,
+		tool.FilesystemWrite, tool.FilesystemDelete,
 	}
 	out := make([]*Adapter, 0, len(names))
 	for _, name := range names {
@@ -45,17 +46,17 @@ func (a *Adapter) Name() string { return a.name }
 
 func (a *Adapter) Description() string {
 	switch a.name {
-	case "filesystem.read":
+	case tool.FilesystemRead:
 		return "Read a UTF-8 text file inside an authorised directory. Supports a byte limit and reports truncation."
-	case "filesystem.list":
+	case tool.FilesystemList:
 		return "List files and directories inside an authorised directory, optionally recursively."
-	case "filesystem.search":
+	case tool.FilesystemSearch:
 		return "Search file names and UTF-8 text contents for a literal keyword inside authorised directories. Returns path, line number and a text preview."
-	case "filesystem.stat":
+	case tool.FilesystemStat:
 		return "Read metadata for a file or directory inside an authorised directory."
-	case "filesystem.write":
+	case tool.FilesystemWrite:
 		return "Create or replace a UTF-8 text file atomically inside an authorised directory. This is an L2 write and may require approval."
-	case "filesystem.delete":
+	case tool.FilesystemDelete:
 		return "Delete a file or directory inside an authorised directory. This is an L3 destructive operation and always requires approval."
 	default:
 		return "Scoped filesystem operation"
@@ -64,9 +65,9 @@ func (a *Adapter) Description() string {
 
 func (a *Adapter) RiskLevel() types.RiskLevel {
 	switch a.name {
-	case "filesystem.write":
+	case tool.FilesystemWrite:
 		return types.RiskL2
-	case "filesystem.delete":
+	case tool.FilesystemDelete:
 		return types.RiskL3
 	default:
 		return types.RiskL0
@@ -74,7 +75,7 @@ func (a *Adapter) RiskLevel() types.RiskLevel {
 }
 
 func (a *Adapter) Timeout() time.Duration {
-	if a.name == "filesystem.search" || a.name == "filesystem.list" {
+	if a.name == tool.FilesystemSearch || a.name == tool.FilesystemList {
 		return 60 * time.Second
 	}
 	return 30 * time.Second
@@ -82,7 +83,7 @@ func (a *Adapter) Timeout() time.Duration {
 
 func (a *Adapter) Idempotent() bool {
 	switch a.name {
-	case "filesystem.read", "filesystem.list", "filesystem.search", "filesystem.stat":
+	case tool.FilesystemRead, tool.FilesystemList, tool.FilesystemSearch, tool.FilesystemStat:
 		return true
 	default:
 		return false
@@ -91,19 +92,19 @@ func (a *Adapter) Idempotent() bool {
 
 func (a *Adapter) InputSchema() map[string]any {
 	switch a.name {
-	case "filesystem.read":
+	case tool.FilesystemRead:
 		return objectSchema(map[string]any{
 			"path":      pathProp(),
 			"max_bytes": map[string]any{"type": "integer", "minimum": 1, "maximum": 2097152},
 		}, []any{"path"})
-	case "filesystem.list":
+	case tool.FilesystemList:
 		return objectSchema(map[string]any{
 			"path":           pathProp(),
 			"recursive":      map[string]any{"type": "boolean"},
 			"include_hidden": map[string]any{"type": "boolean"},
 			"max_entries":    map[string]any{"type": "integer", "minimum": 1, "maximum": 5000},
 		}, []any{"path"})
-	case "filesystem.search":
+	case tool.FilesystemSearch:
 		return objectSchema(map[string]any{
 			"path":           pathProp(),
 			"query":          map[string]any{"type": "string", "minLength": 1, "maxLength": 500},
@@ -113,15 +114,15 @@ func (a *Adapter) InputSchema() map[string]any {
 			"max_results":    map[string]any{"type": "integer", "minimum": 1, "maximum": 500},
 			"max_file_bytes": map[string]any{"type": "integer", "minimum": 1, "maximum": 4194304},
 		}, []any{"path", "query"})
-	case "filesystem.stat":
+	case tool.FilesystemStat:
 		return objectSchema(map[string]any{"path": pathProp()}, []any{"path"})
-	case "filesystem.write":
+	case tool.FilesystemWrite:
 		return objectSchema(map[string]any{
 			"path":        pathProp(),
 			"content":     map[string]any{"type": "string", "maxLength": 5000000},
 			"create_dirs": map[string]any{"type": "boolean"},
 		}, []any{"path", "content"})
-	case "filesystem.delete":
+	case tool.FilesystemDelete:
 		return objectSchema(map[string]any{
 			"path":      pathProp(),
 			"recursive": map[string]any{"type": "boolean"},
@@ -151,17 +152,17 @@ func (a *Adapter) Execute(ctx context.Context, raw json.RawMessage) (*types.Tool
 		return &types.ToolResult{Success: false, Error: "操作已取消"}, nil
 	}
 	switch a.name {
-	case "filesystem.read":
+	case tool.FilesystemRead:
 		return a.read(ctx, raw)
-	case "filesystem.list":
+	case tool.FilesystemList:
 		return a.list(ctx, raw)
-	case "filesystem.search":
+	case tool.FilesystemSearch:
 		return a.search(ctx, raw)
-	case "filesystem.stat":
+	case tool.FilesystemStat:
 		return a.stat(ctx, raw)
-	case "filesystem.write":
+	case tool.FilesystemWrite:
 		return a.write(ctx, raw)
-	case "filesystem.delete":
+	case tool.FilesystemDelete:
 		return a.delete(ctx, raw)
 	default:
 		return &types.ToolResult{Success: false, Error: "未知文件系统操作"}, nil

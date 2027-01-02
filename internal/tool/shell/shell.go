@@ -38,7 +38,7 @@ type input struct {
 
 func NewPowerShell(sec *security.Service) *Adapter {
 	return &Adapter{
-		name:        "powershell.run",
+		name:        tool.PowerShellRun,
 		description: "Run a PowerShell command as the current non-elevated Windows user. Returns stdout, stderr, exit code and duration. High-risk commands are elevated to L3/L4 by the security policy.",
 		shell:       "powershell",
 		security:    sec,
@@ -47,7 +47,7 @@ func NewPowerShell(sec *security.Service) *Adapter {
 
 func NewShell(sec *security.Service) *Adapter {
 	return &Adapter{
-		name:        "shell.run",
+		name:        tool.ShellRun,
 		description: "Run a command in the selected shell (PowerShell by default, or cmd). Working directory is confined to authorised directories; returns stdout, stderr and exit code.",
 		shell:       "powershell",
 		security:    sec,
@@ -66,7 +66,7 @@ func (a *Adapter) InputSchema() map[string]any {
 		"env":         map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}},
 		"timeout_ms":  map[string]any{"type": "integer", "minimum": 100, "maximum": 600000},
 	}
-	if a.name == "shell.run" {
+	if a.name == tool.ShellRun {
 		properties["shell"] = map[string]any{"type": "string", "enum": []any{"powershell", "cmd"}}
 	}
 	return map[string]any{
@@ -109,7 +109,7 @@ func (a *Adapter) Execute(ctx context.Context, raw json.RawMessage) (*types.Tool
 		defer cancel()
 	}
 	selected := a.shell
-	if a.name == "shell.run" && in.Shell != "" {
+	if a.name == tool.ShellRun && in.Shell != "" {
 		selected = in.Shell
 	}
 	var cmd *exec.Cmd

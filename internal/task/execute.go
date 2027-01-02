@@ -184,7 +184,7 @@ func (e *Engine) executePlan(ctx context.Context, taskID string) {
 				e.failTask(taskID, "保存 Checkpoint 失败："+err.Error(), types.TaskRunning)
 				return
 			}
-			e.emit(taskID, "task.checkpoint", map[string]any{
+			e.emit(taskID, events.TypeTaskCheckpoint, map[string]any{
 				"status": types.TaskRunning, "step_id": steps[i].ID, "next_step_id": nextID,
 				"completed_steps": cp.CompletedSteps,
 			})
@@ -1128,7 +1128,7 @@ func (e *Engine) addAssistantMessage(task *types.Task, content string) {
 		e.logger.Error("persist assistant message failed", "task_id", task.ID, "error", err)
 		return
 	}
-	e.publish(events.New("message.created", task.ID, task.ConversationID, map[string]any{"message": message}))
+	e.publish(events.New(events.TypeMessageCreated, task.ID, task.ConversationID, map[string]any{"message": message}))
 }
 
 func (e *Engine) notifyTerminal(task *types.Task, result *types.TaskResult) {

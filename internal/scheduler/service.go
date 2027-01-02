@@ -134,7 +134,7 @@ func (s *Service) watchTaskEvents(ch <-chan events.Event) {
 			continue
 		}
 		if s.bus != nil {
-			s.bus.Publish(events.New("schedule.run_updated", ev.TaskID, "", map[string]any{"status": status}))
+			s.bus.Publish(events.New(events.TypeScheduleRunUpdated, ev.TaskID, "", map[string]any{"status": status}))
 		}
 	}
 }
@@ -609,7 +609,7 @@ func (s *Service) triggerOccurrence(job *types.ScheduleJob, scheduledFor int64, 
 		return nil, err
 	}
 	if s.bus != nil {
-		s.bus.Publish(events.New("schedule.triggered", created.ID, "", map[string]any{
+		s.bus.Publish(events.New(events.TypeScheduleTriggered, created.ID, "", map[string]any{
 			"job_id": job.ID, "run_id": run.ID, "task_id": created.ID, "scheduled_for": scheduledFor, "trigger_type": triggerType,
 		}))
 	}
@@ -625,7 +625,7 @@ func (s *Service) recordSkipped(job *types.ScheduleJob, scheduledFor, nowMs int6
 		return err
 	}
 	if s.bus != nil {
-		s.bus.Publish(events.New("schedule.skipped", "", "", map[string]any{
+		s.bus.Publish(events.New(events.TypeScheduleSkipped, "", "", map[string]any{
 			"job_id": job.ID, "run_id": run.ID, "scheduled_for": scheduledFor, "reason": "catchup_policy",
 		}))
 	}

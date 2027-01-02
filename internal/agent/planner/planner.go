@@ -195,7 +195,7 @@ func (p *Planner) Repair(ctx context.Context, req task.FailureAnalysisRequest) (
 	for attempt := 1; attempt <= maxRepairRequestAttempts; attempt++ {
 		if attempt > 1 {
 			tool.ReportProgress(ctx, tool.ProgressUpdate{
-				Stage:       "repairing",
+				Stage:       stageRepairing,
 				Message:     fmt.Sprintf("失败分析请求异常，正在重试（第 %d/%d 次）", attempt, maxRepairRequestAttempts),
 				Detail:      err.Error(),
 				Attempt:     attempt,
@@ -203,7 +203,7 @@ func (p *Planner) Repair(ctx context.Context, req task.FailureAnalysisRequest) (
 			})
 		} else {
 			tool.ReportProgress(ctx, tool.ProgressUpdate{
-				Stage:       "repairing",
+				Stage:       stageRepairing,
 				Message:     fmt.Sprintf("正在分析失败原因并生成修复计划（第 %d/%d 轮）", req.RepairRound, req.MaxRepairRounds),
 				Detail:      truncateText(req.Error, 300),
 				Attempt:     attempt,
@@ -216,7 +216,7 @@ func (p *Planner) Repair(ctx context.Context, req task.FailureAnalysisRequest) (
 			Messages: []model.Message{{Role: model.RoleSystem, Content: system}, {Role: model.RoleUser, Content: user}},
 		})
 		if response != nil {
-			task.ReportUsage(ctx, "repairing", cfg.Model, response.Usage)
+			task.ReportUsage(ctx, stageRepairing, cfg.Model, response.Usage)
 		}
 		if err == nil || ctx.Err() != nil {
 			break
@@ -289,7 +289,7 @@ func (p *Planner) Reconcile(ctx context.Context, req task.FailureReconcileReques
 		Messages: []model.Message{{Role: model.RoleSystem, Content: system}, {Role: model.RoleUser, Content: user}},
 	})
 	if response != nil {
-		task.ReportUsage(ctx, "reconciling", cfg.Model, response.Usage)
+		task.ReportUsage(ctx, stageReconciling, cfg.Model, response.Usage)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("修复后计划判断请求失败：%w", err)
@@ -426,24 +426,24 @@ func deterministicNaturalLanguage(input string) *task.PlanOutcome {
 	for _, pattern := range []*regexp.Regexp{webSearchPattern, webSearchEnglishPattern} {
 		if match := pattern.FindStringSubmatch(input); len(match) == 2 && cleanArgument(match[1]) != "" {
 			query := cleanArgument(match[1])
-			return oneToolPlan("搜索网页", "联网搜索 "+query, "web.search", map[string]any{"query": query})
+			return oneToolPlan("搜索网页", "联网搜索 "+query, tool.WebSearch, map[string]any{"query": query})
 		}
 	}
 	if m := readFilePattern.FindStringSubmatch(input); len(m) == 2 && cleanArgument(m[1]) != "" {
 		value := cleanArgument(m[1])
-		return oneToolPlan("读取文件", "读取文件 "+value, "filesystem.read", map[string]any{"path": value})
+		return oneToolPlan("读取文件", "读取文件 "+value, tool.FilesystemRead, map[string]any{"path": value})
 	}
 	if m := listDirPattern.FindStringSubmatch(input); len(m) == 2 && cleanArgument(m[1]) != "" {
 		value := cleanArgument(m[1])
-		return oneToolPlan("查看目录", "查看目录 "+value, "filesystem.list", map[string]any{"path": value})
+		return oneToolPlan("查看目录", "查看目录 "+value, tool.FilesystemList, map[string]any{"path": value})
 	}
 	if m := searchPattern.FindStringSubmatch(input); len(m) == 3 && cleanArgument(m[1]) != "" && cleanArgument(m[2]) != "" {
 		dir, query := cleanArgument(m[1]), cleanArgument(m[2])
-		return oneToolPlan("搜索文件", "搜索 "+query, "filesystem.search", map[string]any{"path": dir, "query": query})
+		return oneToolPlan("搜索文件", "搜索 "+query, tool.FilesystemSearch, map[string]any{"path": dir, "query": query})
 	}
 	if m := commandPattern.FindStringSubmatch(input); len(m) == 2 && cleanArgument(m[1]) != "" {
 		cmd := cleanArgument(m[1])
-		return oneToolPlan("执行命令", "执行 PowerShell 命令", "powershell.run", map[string]any{"command": cmd})
+		return oneToolPlan("执行命令", "执行 PowerShell 命令", tool.PowerShellRun, map[string]any{"command": cmd})
 	}
 	return nil
 }
@@ -524,6 +524,12 @@ const (
 	maxFinalizeOutputsRunes  = 8000
 	maxFinalizePerStepRunes  = 2000
 	maxFinalizePreviewRunes  = 600
+
+	stagePlanning    = "planning"
+	stageContinuing  = "continuing"
+	stageRepairing   = "repairing"
+	stageReconciling = "reconciling"
+	stageFinalizing  = "finalizing"
 )
 
 func (p *Planner) availableToolDocs(disabled []string) []types.ToolDefinition {
@@ -586,7 +592,7 @@ func (p *Planner) planWithModel(ctx context.Context, req task.PlanRequest, cfg *
 	for attempt := 0; attempt < maxPlanJSONAttempts; attempt++ {
 		if attempt == 0 {
 			tool.ReportProgress(ctx, tool.ProgressUpdate{
-				Stage:       "planning",
+				Stage:       stagePlanning,
 				Message:     "正在请求模型生成执行计划",
 				Detail:      cfg.Model,
 				Attempt:     1,
@@ -594,7 +600,7 @@ func (p *Planner) planWithModel(ctx context.Context, req task.PlanRequest, cfg *
 			})
 		} else {
 			tool.ReportProgress(ctx, tool.ProgressUpdate{
-				Stage:       "planning",
+				Stage:       stagePlanning,
 				Message:     fmt.Sprintf("规划输出格式无效，正在重新生成（第 %d/%d 次）", attempt+1, maxPlanJSONAttempts),
 				Detail:      parseErr.Error(),
 				Attempt:     attempt + 1,
@@ -624,7 +630,7 @@ func (p *Planner) planWithModel(ctx context.Context, req task.PlanRequest, cfg *
 			response, err = provider.Chat(ctx, planReq)
 		}
 		if response != nil {
-			task.ReportUsage(ctx, "planning", cfg.Model, response.Usage)
+			task.ReportUsage(ctx, stagePlanning, cfg.Model, response.Usage)
 		}
 		if err != nil {
 			if emittedDirect {
@@ -752,7 +758,7 @@ func stripPlaceholderWebFetchSteps(steps []types.PlanStep) []types.PlanStep {
 	}
 	hasSearch := false
 	for _, step := range steps {
-		if step.Tool == "web.search" {
+		if step.Tool == tool.WebSearch {
 			hasSearch = true
 			break
 		}
@@ -762,7 +768,7 @@ func stripPlaceholderWebFetchSteps(steps []types.PlanStep) []types.PlanStep {
 	}
 	filtered := make([]types.PlanStep, 0, len(steps))
 	for _, step := range steps {
-		if step.Tool == "web.fetch" && isPlaceholderFetchURL(step.Input) {
+		if step.Tool == tool.WebFetch && isPlaceholderFetchURL(step.Input) {
 			continue
 		}
 		filtered = append(filtered, step)
@@ -1009,7 +1015,7 @@ func (p *Planner) Continue(ctx context.Context, req task.ContinueRequest) (*task
 	for attempt := 0; attempt < 2; attempt++ {
 		if attempt > 0 {
 			tool.ReportProgress(ctx, tool.ProgressUpdate{
-				Stage:       "continuing",
+				Stage:       stageContinuing,
 				Message:     "续规划输出无效，正在重新请求（第 2/2 次）",
 				Detail:      parseErr.Error(),
 				Attempt:     2,
@@ -1032,7 +1038,7 @@ func (p *Planner) Continue(ctx context.Context, req task.ContinueRequest) (*task
 					{Role: model.RoleUser, Content: compactUser},
 				}
 				tool.ReportProgress(ctx, tool.ProgressUpdate{
-					Stage:       "continuing",
+					Stage:       stageContinuing,
 					Message:     fmt.Sprintf("续规划请求超时或失败，正在精简上下文重试（第 %d/%d 次）", reqAttempt, maxRepairRequestAttempts),
 					Detail:      chatErr.Error(),
 					Attempt:     reqAttempt,
@@ -1052,7 +1058,7 @@ func (p *Planner) Continue(ctx context.Context, req task.ContinueRequest) (*task
 					{Role: model.RoleUser, Content: user},
 				}
 				tool.ReportProgress(ctx, tool.ProgressUpdate{
-					Stage:   "continuing",
+					Stage:   stageContinuing,
 					Message: "当前模型不支持图片输入，已自动降级为纯 UIA 文本观察模式",
 				})
 				response, chatErr = provider.Chat(ctx, model.ChatRequest{
@@ -1062,7 +1068,7 @@ func (p *Planner) Continue(ctx context.Context, req task.ContinueRequest) (*task
 				})
 			}
 			if response != nil {
-				task.ReportUsage(ctx, "continuing", cfg.Model, response.Usage)
+				task.ReportUsage(ctx, stageContinuing, cfg.Model, response.Usage)
 			}
 			if chatErr == nil || ctx.Err() != nil {
 				break
@@ -1137,7 +1143,7 @@ func compactDeliverableStateForFinalize(state *task.DeliverableState) *task.Deli
 }
 
 func isDeliverableReadStep(step types.TaskStep, deliverablePath string) bool {
-	if step.ToolName != "filesystem.read" || strings.TrimSpace(deliverablePath) == "" {
+	if step.ToolName != tool.FilesystemRead || strings.TrimSpace(deliverablePath) == "" {
 		return false
 	}
 	rawPath, _ := step.Input["path"].(string)
@@ -1159,7 +1165,7 @@ func selectFinalizeStepOutputs(steps []types.TaskStep, deliverablePath string) [
 		if step.Status != types.StepCompleted {
 			continue
 		}
-		if step.ToolName == "filesystem.list" || step.ToolName == "filesystem.stat" {
+		if step.ToolName == tool.FilesystemList || step.ToolName == tool.FilesystemStat {
 			continue
 		}
 		if isDeliverableReadStep(step, deliverablePath) {
@@ -1239,7 +1245,7 @@ func (p *Planner) Finalize(ctx context.Context, req task.FinalizeRequest) (strin
 	}
 	if task.HasStream(ctx) {
 		streamed, streamUsage, usedStream, streamErr := streamFinalResponse(ctx, provider, reqModel)
-		task.ReportUsage(ctx, "finalizing", cfg.Model, streamUsage)
+		task.ReportUsage(ctx, stageFinalizing, cfg.Model, streamUsage)
 		if usedStream {
 			if streamErr != nil {
 				task.ReportStreamReset(ctx)
@@ -1253,7 +1259,7 @@ func (p *Planner) Finalize(ctx context.Context, req task.FinalizeRequest) (strin
 	}
 	response, err := provider.Chat(ctx, reqModel)
 	if response != nil {
-		task.ReportUsage(ctx, "finalizing", cfg.Model, response.Usage)
+		task.ReportUsage(ctx, stageFinalizing, cfg.Model, response.Usage)
 	}
 	if err != nil {
 		return "", err

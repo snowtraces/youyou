@@ -473,13 +473,13 @@ func (c *Core) PrepareVoiceAsync() bool {
 		defer c.voicePreparing.Store(false)
 		defer cancel()
 		err := c.Voice.Prepare(ctx, func(progress voice.Progress) {
-			c.Bus.Publish(events.New("voice.progress", "", "", map[string]any{"progress": progress}))
+			c.Bus.Publish(events.New(events.TypeVoiceProgress, "", "", map[string]any{"progress": progress}))
 		})
 		payload := map[string]any{"status": c.Voice.Status()}
 		if err != nil {
 			payload["error"] = err.Error()
 		}
-		c.Bus.Publish(events.New("voice.assets", "", "", payload))
+		c.Bus.Publish(events.New(events.TypeVoiceAssets, "", "", payload))
 	}()
 	return true
 }
@@ -503,7 +503,7 @@ type CUAStatus struct {
 }
 
 func (c *Core) CUAStatus() CUAStatus {
-	enabled := c.Registry != nil && c.Registry.IsEnabled("computer.list_windows")
+	enabled := c.Registry != nil && c.Registry.IsEnabled(tool.ComputerListWindows)
 	var estop cuapolicy.EmergencyState
 	var grants []cuapolicy.Grant
 	if c.CUAGate != nil {
@@ -525,7 +525,7 @@ func (c *Core) SetCUAEmergencyStop(active bool, reason string) cuapolicy.Emergen
 		return cuapolicy.EmergencyState{}
 	}
 	state := c.CUAGate.SetEmergencyStop(active, reason)
-	c.Bus.Publish(events.New("cua.estop", "", "", map[string]any{
+	c.Bus.Publish(events.New(events.TypeCUAStop, "", "", map[string]any{
 		"active": state.Active,
 		"reason": state.Reason,
 	}))
@@ -540,7 +540,7 @@ func (c *Core) GrantCUAApp(taskID string, target cuapolicy.Target) (cuapolicy.Gr
 	if err != nil {
 		return cuapolicy.Grant{}, err
 	}
-	c.Bus.Publish(events.New("cua.grant", taskID, "", map[string]any{
+	c.Bus.Publish(events.New(events.TypeCUAGrant, taskID, "", map[string]any{
 		"scope":        grant.Scope,
 		"process_name": grant.ProcessName,
 		"window_title": grant.WindowTitle,
@@ -554,7 +554,7 @@ func (c *Core) RevokeCUAGrant(taskID, scope string) bool {
 	}
 	ok := c.CUAGate.RevokeGrant(taskID, scope)
 	if ok {
-		c.Bus.Publish(events.New("cua.grant.revoked", taskID, "", map[string]any{"scope": scope}))
+		c.Bus.Publish(events.New(events.TypeCUAGrantRevoked, taskID, "", map[string]any{"scope": scope}))
 	}
 	return ok
 }
