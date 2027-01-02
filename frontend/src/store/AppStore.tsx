@@ -708,6 +708,8 @@ function applyDocumentTheme(theme: Theme): void {
   if (typeof document === "undefined") return;
   document.documentElement.dataset.theme = theme;
   document.documentElement.style.colorScheme = theme;
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute("content", theme === "dark" ? "#111111" : "#f4f4f4");
 }
 
 function extractNotification(event: YouyouEvent): Notification | null {
