@@ -30,12 +30,18 @@ func (e *Engine) continueOrFinalize(ctx context.Context, taskID string) {
 		rounds = task.Plan.Continuation.Round
 	}
 	if rounds >= e.cfg.MaxContinuationRounds {
+		e.emitWithSession(taskID, task.ConversationID, "task.continuation.stopped", map[string]any{
+			"round": rounds, "max_rounds": e.cfg.MaxContinuationRounds, "reason": "max_rounds",
+		})
 		e.finalizeSuccess(ctx, taskID,
 			fmt.Sprintf("已完成 %d 轮自动续规划并达到上限；如果交付物仍有占位、缺数或未核验，请在最终回复如实说明未完成。", rounds))
 		return
 	}
 	steps, err := e.store.ListTaskSteps(taskID)
 	if err != nil {
+		e.emitWithSession(taskID, task.ConversationID, "task.continuation.stopped", map[string]any{
+			"round": rounds, "max_rounds": e.cfg.MaxContinuationRounds, "reason": "load_steps_failed", "error": err.Error(),
+		})
 		e.finalizeSuccess(ctx, taskID, "无法读取已完成步骤，未能自动复查交付物。")
 		return
 	}
@@ -57,45 +63,104 @@ func (e *Engine) continueOrFinalize(ctx context.Context, taskID string) {
 		"round": round, "max_rounds": e.cfg.MaxContinuationRounds,
 		"message": msg,
 	})
-	continueCtx := e.usageContext(e.progressContext(ctx, taskID, task.ConversationID, "", "continuing"), taskID, task.ConversationID, "", "continuing")
-	outcome, err := continuation.Continue(continueCtx, ContinueRequest{
-		Task: task, Messages: messages, Steps: steps,
-		DeliverableState: deliverableState(task), Round: round, MaxRounds: e.cfg.MaxContinuationRounds,
-		MaxSteps: e.cfg.MaxTaskSteps,
-	})
-	if e.isStopping() || ctx.Err() != nil {
-		return
-	}
-	current, getErr := e.store.GetTask(taskID)
-	if getErr != nil || current.Status != types.TaskRunning {
-		return
-	}
-	if err != nil {
-		e.logger.Warn("continuation planning failed", "task_id", taskID, "round", round, "error", err)
-		e.finalizeSuccess(ctx, taskID, "自动复查规划失败（"+err.Error()+"），未能确认交付物是否完整；如果交付物仍不完整，最终回复必须如实说明。")
-		return
-	}
-	if outcome == nil || outcome.Plan == nil || len(outcome.Plan.Steps) == 0 {
-		reason := ""
-		if outcome != nil {
-			reason = strings.TrimSpace(outcome.DirectResponse)
+	state := deliverableState(task)
+	disabledTools := append([]string(nil), task.Plan.DisabledTools...)
+	deliverableMissing := task.Plan.Deliverable != nil && state != nil && state.Error == "" && (!state.Exists || state.Bytes == 0)
+
+	var (
+		outcome   *PlanOutcome
+		validated *types.Plan
+		newSteps  []types.TaskStep
+		forced    bool
+	)
+	for try := 0; try < 2; try++ {
+		if try == 1 {
+			forced = true
+			e.emitWithSession(taskID, task.ConversationID, "task.continuing", map[string]any{
+				"round": round, "max_rounds": e.cfg.MaxContinuationRounds,
+				"forced_deliverable": true,
+				"message":            "检测到交付物尚未生成，正在重新规划补齐",
+			})
 		}
-		e.finalizeSuccess(ctx, taskID, reason)
-		return
+		continueCtx := e.usageContext(e.progressContext(ctx, taskID, task.ConversationID, "", "continuing"), taskID, task.ConversationID, "", "continuing")
+		outcome, err = continuation.Continue(continueCtx, ContinueRequest{
+			Task: task, Messages: messages, Steps: steps,
+			DeliverableState: state, Round: round, MaxRounds: e.cfg.MaxContinuationRounds,
+			MaxSteps: e.cfg.MaxTaskSteps, DisabledTools: disabledTools,
+			ForceDeliverable: forced,
+		})
+		if e.isStopping() || ctx.Err() != nil {
+			return
+		}
+		current, getErr := e.store.GetTask(taskID)
+		if getErr != nil || current.Status != types.TaskRunning {
+			return
+		}
+		if err != nil {
+			e.logger.Warn("continuation planning failed", "task_id", taskID, "round", round, "error", err)
+			e.emitWithSession(taskID, task.ConversationID, "task.continuation.stopped", map[string]any{
+				"round": round, "max_rounds": e.cfg.MaxContinuationRounds, "reason": "planner_error",
+				"error": err.Error(), "forced_deliverable": forced,
+			})
+			e.finalizeSuccess(ctx, taskID, "自动复查规划失败（"+err.Error()+"），未能确认交付物是否完整；如果交付物仍不完整，最终回复必须如实说明。")
+			return
+		}
+		if outcome == nil || outcome.Plan == nil || len(outcome.Plan.Steps) == 0 {
+			reason := ""
+			if outcome != nil {
+				reason = strings.TrimSpace(outcome.DirectResponse)
+			}
+			if try == 0 && deliverableMissing && round < e.cfg.MaxContinuationRounds {
+				continue
+			}
+			e.emitWithSession(taskID, task.ConversationID, "task.continuation.stopped", map[string]any{
+				"round": round, "max_rounds": e.cfg.MaxContinuationRounds, "reason": "empty_plan",
+				"detail": reason, "deliverable_missing": deliverableMissing, "forced_deliverable": forced,
+			})
+			e.finalizeSuccess(ctx, taskID, reason)
+			return
+		}
+		validated, newSteps, err = e.validatePlan(current, outcome)
+		if err != nil {
+			e.logger.Warn("continuation plan validation failed", "task_id", taskID, "round", round, "error", err)
+			e.emitWithSession(taskID, task.ConversationID, "task.continuation.stopped", map[string]any{
+				"round": round, "max_rounds": e.cfg.MaxContinuationRounds, "reason": "validation_failed",
+				"error": err.Error(), "forced_deliverable": forced,
+			})
+			e.finalizeSuccess(ctx, taskID, "续规划返回的步骤未通过校验（"+err.Error()+"）；如果交付物仍不完整，最终回复必须如实说明。")
+			return
+		}
+		for _, s := range newSteps {
+			if containsString(disabledTools, s.ToolName) {
+				e.logger.Warn("continuation plan referenced disabled tool", "task_id", taskID, "round", round, "tool", s.ToolName)
+				e.emitWithSession(taskID, task.ConversationID, "task.continuation.stopped", map[string]any{
+					"round": round, "max_rounds": e.cfg.MaxContinuationRounds, "reason": "disabled_tool",
+					"tool": s.ToolName, "forced_deliverable": forced,
+				})
+				e.finalizeSuccess(ctx, taskID, "续规划引用了当前环境不可用的工具（"+s.ToolName+"）；如果交付物仍不完整，最终回复必须如实说明。")
+				return
+			}
+		}
+		filtered := filterDuplicateFollowUps(steps, newSteps)
+		if len(filtered) == 0 {
+			if try == 0 && deliverableMissing && round < e.cfg.MaxContinuationRounds {
+				continue
+			}
+			e.emitWithSession(taskID, task.ConversationID, "task.continuation.stopped", map[string]any{
+				"round": round, "max_rounds": e.cfg.MaxContinuationRounds, "reason": "all_duplicates",
+				"candidate_count": len(newSteps), "deliverable_missing": deliverableMissing, "forced_deliverable": forced,
+			})
+			e.finalizeSuccess(ctx, taskID, "续规划返回的步骤都与已完成读步骤重复，已跳过以免空转重试；若交付物仍未满足要求，请在最终回复如实说明未完成。")
+			return
+		}
+		newSteps = filtered
+		break
 	}
-	validated, newSteps, err := e.validatePlan(current, outcome)
-	if err != nil {
-		e.logger.Warn("continuation plan validation failed", "task_id", taskID, "round", round, "error", err)
-		e.finalizeSuccess(ctx, taskID, "续规划返回的步骤未通过校验（"+err.Error()+"）；如果交付物仍不完整，最终回复必须如实说明。")
-		return
-	}
-	filtered := filterDuplicateFollowUps(steps, newSteps)
-	if len(filtered) == 0 {
-		e.finalizeSuccess(ctx, taskID, "续规划返回的步骤都与已完成读步骤重复，已跳过以免空转重试；若交付物仍未满足要求，请在最终回复如实说明未完成。")
-		return
-	}
-	newSteps = filtered
 	if len(steps)+len(newSteps) > e.cfg.MaxTaskSteps {
+		e.emitWithSession(taskID, task.ConversationID, "task.continuation.stopped", map[string]any{
+			"round": round, "max_rounds": e.cfg.MaxContinuationRounds, "reason": "max_steps",
+			"step_count": len(steps), "candidate_count": len(newSteps), "max_steps": e.cfg.MaxTaskSteps,
+		})
 		e.finalizeSuccess(ctx, taskID, fmt.Sprintf(
 			"续规划需要追加 %d 步，但超过总步骤上限 %d；如果交付物仍不完整，最终回复必须如实说明。",
 			len(newSteps), e.cfg.MaxTaskSteps))
@@ -107,6 +172,8 @@ func (e *Engine) continueOrFinalize(ctx context.Context, taskID string) {
 		Continuation: &types.PlanContinuation{
 			Round: round, MaxRounds: e.cfg.MaxContinuationRounds,
 		},
+		TotalRepairRounds: task.Plan.TotalRepairRounds,
+		DisabledTools:     append([]string(nil), task.Plan.DisabledTools...),
 	}
 	if nextGoal := strings.TrimSpace(validated.Goal); nextGoal != "" && nextGoal != newPlan.Goal {
 		newPlan.Goal = nextGoal
@@ -126,6 +193,9 @@ func (e *Engine) continueOrFinalize(ctx context.Context, taskID string) {
 	// must survive for inspection, subsequent rounds, and crash recovery.
 	if err := e.store.AppendPlanSteps(taskID, newPlan, newSteps); err != nil {
 		e.logger.Warn("persist continuation plan failed", "task_id", taskID, "round", round, "error", err)
+		e.emitWithSession(taskID, task.ConversationID, "task.continuation.stopped", map[string]any{
+			"round": round, "max_rounds": e.cfg.MaxContinuationRounds, "reason": "persist_failed", "error": err.Error(),
+		})
 		e.finalizeSuccess(ctx, taskID, "续规划步骤保存失败（"+err.Error()+"）；如果交付物仍不完整，最终回复必须如实说明。")
 		return
 	}
@@ -136,7 +206,7 @@ func (e *Engine) continueOrFinalize(ctx context.Context, taskID string) {
 	e.emitWithSession(taskID, task.ConversationID, "task.continued", map[string]any{
 		"round": round, "max_rounds": e.cfg.MaxContinuationRounds,
 		"step_count": len(newSteps), "reason": strings.TrimSpace(outcome.DirectResponse),
-		"deliverable": task.Plan.Deliverable,
+		"deliverable": task.Plan.Deliverable, "forced_deliverable": forced,
 	})
 	_ = e.store.SetTaskCurrentStep(taskID, newSteps[0].ID)
 	_ = e.store.PersistCheckpoint(e.buildCheckpoint(taskID, types.TaskRunning, newSteps[0].ID))
@@ -144,7 +214,35 @@ func (e *Engine) continueOrFinalize(ctx context.Context, taskID string) {
 }
 
 func stepInvocationKey(toolName string, input map[string]any) string {
-	raw, _ := json.Marshal(input)
+	normalized := input
+	if toolName == "filesystem.list" && input != nil {
+		// Normalize optional defaults so {"path":".","recursive":false} and
+		// {"path":".","recursive":false,"max_entries":100} deduplicate.
+		copyMap := make(map[string]any, len(input))
+		for k, v := range input {
+			copyMap[k] = v
+		}
+		if _, ok := copyMap["path"]; !ok {
+			copyMap["path"] = "."
+		}
+		if _, ok := copyMap["recursive"]; !ok {
+			copyMap["recursive"] = false
+		}
+		if v, ok := copyMap["max_entries"]; ok {
+			switch n := v.(type) {
+			case float64:
+				if int(n) == 100 {
+					delete(copyMap, "max_entries")
+				}
+			case int:
+				if n == 100 {
+					delete(copyMap, "max_entries")
+				}
+			}
+		}
+		normalized = copyMap
+	}
+	raw, _ := json.Marshal(normalized)
 	return toolName + "\x00" + string(raw)
 }
 

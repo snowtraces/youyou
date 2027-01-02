@@ -33,6 +33,15 @@ func NewCodex(sec *security.Service, cfg Config) *Codex {
 
 func (a *Codex) Name() string { return codexToolName }
 
+// Available reports whether the configured Codex executable can be resolved.
+func (a *Codex) Available() bool {
+	command := strings.TrimSpace(a.runtime.cfg.CodexCommand)
+	if command == "" {
+		command = codexDefaultCommand
+	}
+	return isCommandAvailable(command)
+}
+
 func (a *Codex) Description() string {
 	return "Delegate a read-only analysis task to the locally installed Codex CLI (`codex exec`). " +
 		"It runs as an independent child process in an authorised working directory with `--sandbox read-only`, " +

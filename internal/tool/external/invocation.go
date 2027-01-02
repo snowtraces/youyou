@@ -78,6 +78,21 @@ func resolveWindowsCommand(command string) (string, error) {
 	return resolved, nil
 }
 
+// isCommandAvailable reports whether command can be resolved via explicit path
+// or PATH without executing it.
+func isCommandAvailable(command string) bool {
+	command = strings.TrimSpace(command)
+	if command == "" {
+		return false
+	}
+	if goruntime.GOOS == "windows" {
+		_, err := resolveWindowsCommand(command)
+		return err == nil
+	}
+	_, err := exec.LookPath(command)
+	return err == nil
+}
+
 func findPowerShell() (string, error) {
 	for _, name := range []string{"powershell.exe", "pwsh", "pwsh.exe"} {
 		if path, err := exec.LookPath(name); err == nil {

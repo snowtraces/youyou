@@ -921,3 +921,44 @@ func TestNotifyTerminalReceivesTerminalTaskSnapshot(t *testing.T) {
 		}
 	}
 }
+
+func TestUnavailableToolBypassesConsecutiveRepairLimitAndDisablesTool(t *testing.T) {
+	var fallbackCalls atomic.Int32
+	fetchFail := &funcTool{name: "fake.fetch", risk: types.RiskL0, run: func(context.Context, map[string]any) (*types.ToolResult, error) {
+		return &types.ToolResult{Success: false, Error: "页面没有可提取的正文"}, nil
+	}}
+	missingDSH := &funcTool{name: "dsh.delegate", risk: types.RiskL0, run: func(context.Context, map[string]any) (*types.ToolResult, error) {
+		return &types.ToolResult{Success: false, Error: `未找到可执行命令 "dsh": exec: "dsh": executable file not found in %PATH%`}, nil
+	}}
+	fallbackWrite := &funcTool{name: "fake.write", risk: types.RiskL0, run: func(context.Context, map[string]any) (*types.ToolResult, error) {
+		fallbackCalls.Add(1)
+		return &types.ToolResult{Success: true, Output: "written"}, nil
+	}}
+	h := newHarness(t, false, fetchFail, missingDSH, fallbackWrite)
+	h.engine.cfg.MaxRetries = 0
+	h.engine.cfg.MaxAIRepairRounds = 2
+	h.queuePlan(textStep("fetch-1", fetchFail.Name(), "u1"))
+	h.planner.repairOutcomes = []*PlanOutcome{
+		// Repair 1: still hits fetch failure (round 1/2)
+		{Plan: &types.Plan{Goal: "retry fetch", Steps: []types.PlanStep{textStep("fetch-2", fetchFail.Name(), "u2")}}},
+		// Repair 2: mistakenly delegates to missing dsh (round 2/2)
+		{Plan: &types.Plan{Goal: "delegate dsh", Steps: []types.PlanStep{textStep("dsh", missingDSH.Name(), "build html")}}},
+		// Repair 3: triggered because dsh is deterministically unavailable; disables dsh.delegate and switches to fake.write
+		{Plan: &types.Plan{Goal: "direct write", Steps: []types.PlanStep{textStep("write", fallbackWrite.Name(), "html")}}},
+	}
+	h.start()
+	task := h.create()
+	final := h.waitTerminal(task.ID)
+	if final.Status != types.TaskCompleted {
+		t.Fatalf("status = %s, err = %q, want completed via fallback replan", final.Status, final.ErrorMessage)
+	}
+	if fallbackCalls.Load() != 1 {
+		t.Fatalf("fallbackCalls = %d, want 1", fallbackCalls.Load())
+	}
+	if !containsString(final.Plan.DisabledTools, "dsh.delegate") {
+		t.Fatalf("expected dsh.delegate in DisabledTools, got %v", final.Plan.DisabledTools)
+	}
+	if final.Plan.TotalRepairRounds != 3 {
+		t.Fatalf("expected TotalRepairRounds=3, got %d", final.Plan.TotalRepairRounds)
+	}
+}

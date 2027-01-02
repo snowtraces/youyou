@@ -30,6 +30,7 @@ type Config struct {
 	MaxTaskSteps          int
 	MaxRetries            int
 	MaxAIRepairRounds     int
+	MaxTotalRepairRounds  int
 	MaxContinuationRounds int
 	RetryDelay            time.Duration
 	PollInterval          time.Duration
@@ -41,6 +42,7 @@ func DefaultConfig() Config {
 		MaxTaskSteps:          20,
 		MaxRetries:            1,
 		MaxAIRepairRounds:     2,
+		MaxTotalRepairRounds:  6,
 		MaxContinuationRounds: 6,
 		RetryDelay:            350 * time.Millisecond,
 		PollInterval:          200 * time.Millisecond,
@@ -90,6 +92,8 @@ type ContinueRequest struct {
 	Round            int
 	MaxRounds        int
 	MaxSteps         int
+	DisabledTools    []string
+	ForceDeliverable bool
 }
 
 // ContinuationPlanner is optional so deterministic/offline planners and test
@@ -110,6 +114,7 @@ type FailureAnalysisRequest struct {
 	Messages        []types.Message
 	RepairRound     int
 	MaxRepairRounds int
+	DisabledTools   []string
 }
 
 type FailureReconcileRequest struct {
@@ -120,6 +125,7 @@ type FailureReconcileRequest struct {
 	Messages        []types.Message
 	RepairRound     int
 	MaxRepairRounds int
+	DisabledTools   []string
 }
 
 type FailureReconcileOutcome struct {
@@ -200,6 +206,14 @@ func NewEngine(store *storage.Store, registry *tool.Registry, sec *security.Serv
 	}
 	if cfg.MaxAIRepairRounds < 0 {
 		cfg.MaxAIRepairRounds = 0
+	}
+	if cfg.MaxTotalRepairRounds < 0 {
+		cfg.MaxTotalRepairRounds = 0
+	}
+	if cfg.MaxAIRepairRounds == 0 {
+		cfg.MaxTotalRepairRounds = 0
+	} else if cfg.MaxTotalRepairRounds == 0 {
+		cfg.MaxTotalRepairRounds = max(defaults.MaxTotalRepairRounds, cfg.MaxAIRepairRounds*3)
 	}
 	if cfg.MaxContinuationRounds <= 0 {
 		cfg.MaxContinuationRounds = defaults.MaxContinuationRounds

@@ -32,6 +32,15 @@ func NewDSH(sec *security.Service, cfg Config) *DSH {
 
 func (a *DSH) Name() string { return dshToolName }
 
+// Available reports whether the configured DSH executable can be resolved.
+func (a *DSH) Available() bool {
+	command := strings.TrimSpace(a.runtime.cfg.DSHCommand)
+	if command == "" {
+		command = dshDefaultCommand
+	}
+	return isCommandAvailable(command)
+}
+
 func (a *DSH) Description() string {
 	return "Delegate a task to the locally installed DeepSeek Harness non-interactive headless profile " +
 		"(`dsh --profile headless`). It runs as an independent one-shot child process in an authorised working " +

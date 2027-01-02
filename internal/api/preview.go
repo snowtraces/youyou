@@ -398,8 +398,22 @@ func captureHTMLScreenshot(ctx context.Context, htmlPath string) ([]byte, error)
 	}
 	targetURL := fileURL(htmlPath)
 	var lastErr error
-	for _, browser := range browsers {
-		pngBytes, shotErr := captureWithBrowser(ctx, browser, targetURL)
+	for i, browser := range browsers {
+		attemptCtx := ctx
+		var cancel context.CancelFunc
+		// When multiple browsers are available, reserve part of the overall
+		// timeout so a single hanging browser still lets the fallback run.
+		if deadline, ok := ctx.Deadline(); ok && len(browsers) > 1 && i < len(browsers)-1 {
+			remaining := time.Until(deadline)
+			share := remaining / time.Duration(len(browsers)-i)
+			if share > 2*time.Second && share < remaining {
+				attemptCtx, cancel = context.WithTimeout(ctx, share)
+			}
+		}
+		pngBytes, shotErr := captureWithBrowser(attemptCtx, browser, targetURL)
+		if cancel != nil {
+			cancel()
+		}
 		if shotErr == nil {
 			return pngBytes, nil
 		}
@@ -443,8 +457,13 @@ func captureWithBrowser(ctx context.Context, browser, targetURL string) ([]byte,
 		fmt.Sprintf("--user-data-dir=%s", profileDir),
 		fmt.Sprintf("--window-size=%d,%d", htmlScreenshotWidth, htmlScreenshotHeight),
 		fmt.Sprintf("--screenshot=%s", outPath),
-		targetURL,
 	}
+	// Block external DNS resolution for local file:// snapshots so saved web
+	// pages with unreachable CDN/script URLs do not hang until timeout.
+	if strings.HasPrefix(strings.ToLower(targetURL), "file://") {
+		args = append(args, "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1")
+	}
+	args = append(args, targetURL)
 
 	start := time.Now()
 	cmd := exec.CommandContext(ctx, browser, args...)

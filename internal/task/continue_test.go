@@ -344,3 +344,58 @@ func TestFilterDuplicateFollowUpsAllowsReReadAfterWrite(t *testing.T) {
 		t.Fatalf("a different write must be kept, got %+v", got)
 	}
 }
+
+func TestFilterDuplicateFollowUpsNormalizesFilesystemListDefaults(t *testing.T) {
+	existing := []types.TaskStep{
+		{
+			ID: "s1", ToolName: "filesystem.list",
+			Input:  map[string]any{"path": ".", "recursive": false, "max_entries": float64(100)},
+			Status: types.StepCompleted,
+		},
+	}
+	candidate := types.TaskStep{
+		ToolName: "filesystem.list",
+		Input:    map[string]any{"path": ".", "recursive": false},
+	}
+	if got := filterDuplicateFollowUps(existing, []types.TaskStep{candidate}); len(got) != 0 {
+		t.Fatalf("filesystem.list with omitted default max_entries=100 should be deduplicated, got %+v", got)
+	}
+}
+
+func TestContinuationForcesOneRetryWhenDeliverableMissing(t *testing.T) {
+	echo := &funcTool{name: "fake.echo", risk: types.RiskL0, idempotent: true, run: successEcho("")}
+	h := newHarness(t, true, echo)
+	continuing := &continuingPlanner{fakePlanner: h.planner}
+	h.engine.planner = continuing
+	h.planner.outcomes = append(h.planner.outcomes, &PlanOutcome{Plan: &types.Plan{
+		Goal:        "生成缺失的交付物",
+		Deliverable: &types.Deliverable{Path: "missing.html"},
+		Steps:       []types.PlanStep{{Title: "准备", Type: "tool", Tool: "fake.echo", Input: map[string]any{"text": "prep"}}},
+	}})
+	continuing.continueOutcomes = []*PlanOutcome{
+		{Plan: &types.Plan{Steps: nil}, DirectResponse: "误以为完成"},
+		{Plan: &types.Plan{Steps: []types.PlanStep{{Title: "补生成", Type: "tool", Tool: "fake.echo", Input: map[string]any{"text": "write"}}}}},
+		{Plan: &types.Plan{Steps: nil}, DirectResponse: "仍未写入"},
+		{Plan: &types.Plan{Steps: nil}, DirectResponse: "明确放弃"},
+	}
+	task := h.create()
+	h.start()
+	final := h.waitTerminal(task.ID)
+	if final.Status != types.TaskCompleted {
+		t.Fatalf("status = %s, want completed", final.Status)
+	}
+	continuing.mu.Lock()
+	defer continuing.mu.Unlock()
+	if continuing.continueCalls < 2 {
+		t.Fatalf("expected forced retry on missing deliverable, got %d calls", continuing.continueCalls)
+	}
+	if continuing.continueRequests[0].ForceDeliverable {
+		t.Fatal("first continuation call should not have ForceDeliverable=true")
+	}
+	if !continuing.continueRequests[1].ForceDeliverable {
+		t.Fatal("retry call when deliverable missing must set ForceDeliverable=true")
+	}
+	if len(final.Plan.Steps) != 2 {
+		t.Fatalf("expected appended step from forced retry, got %d steps", len(final.Plan.Steps))
+	}
+}

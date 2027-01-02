@@ -149,8 +149,12 @@ func (e *Engine) executePlan(ctx context.Context, taskID string) {
 	}
 	_ = e.store.SetTaskCurrentStep(taskID, steps[startIdx].ID)
 	repairRounds := 0
-	if task.Plan != nil && task.Plan.Recovery != nil {
-		repairRounds = task.Plan.Recovery.Round
+	totalRepairRounds := 0
+	if task.Plan != nil {
+		totalRepairRounds = task.Plan.TotalRepairRounds
+		if task.Plan.Recovery != nil {
+			repairRounds = task.Plan.Recovery.Round
+		}
 	}
 	for i := startIdx; i < len(steps); i++ {
 		if e.isStopping() || ctx.Err() != nil {
@@ -202,15 +206,30 @@ func (e *Engine) executePlan(ctx context.Context, taskID string) {
 					}
 					steps = updatedSteps
 					i = restartAt - 1
+					repairRounds = 0
 				}
 			}
 		case outcomeFailed:
 			return
 		case outcomeNeedsRepair:
-			if current.Plan != nil && current.Plan.Recovery != nil && current.Plan.Recovery.Round > repairRounds {
-				repairRounds = current.Plan.Recovery.Round
+			var disabledTools []string
+			if current.Plan != nil {
+				disabledTools = append([]string(nil), current.Plan.DisabledTools...)
+				if current.Plan.TotalRepairRounds > totalRepairRounds {
+					totalRepairRounds = current.Plan.TotalRepairRounds
+				}
+				if current.Plan.Recovery != nil && current.Plan.Recovery.Round > repairRounds {
+					repairRounds = current.Plan.Recovery.Round
+				}
 			}
-			if repairRounds >= e.cfg.MaxAIRepairRounds {
+			unavailable := isUnavailableToolError(steps[i].ErrorMessage)
+			if unavailable {
+				disabledTools = appendUniqueString(disabledTools, steps[i].ToolName)
+				e.emitWithSession(taskID, current.ConversationID, "task.tool.disabled", map[string]any{
+					"step_id": steps[i].ID, "tool": steps[i].ToolName, "error": steps[i].ErrorMessage,
+				})
+			}
+			if (!unavailable && repairRounds >= e.cfg.MaxAIRepairRounds) || totalRepairRounds >= e.cfg.MaxTotalRepairRounds {
 				e.failTask(taskID, steps[i].ErrorMessage, types.TaskRunning)
 				return
 			}
@@ -219,10 +238,17 @@ func (e *Engine) executePlan(ctx context.Context, taskID string) {
 				e.failTask(taskID, steps[i].ErrorMessage, types.TaskRunning)
 				return
 			}
-			repairRounds++
-			updatedSteps, restartAt, repairErr := e.repairFailedPlan(ctx, taskID, steps, i, repairRounds, repairer)
+			if unavailable {
+				// Switching away from a deterministically missing tool starts a
+				// fresh consecutive chain bounded by MaxTotalRepairRounds.
+				repairRounds = 1
+			} else {
+				repairRounds++
+			}
+			totalRepairRounds++
+			updatedSteps, restartAt, repairErr := e.repairFailedPlan(ctx, taskID, steps, i, repairRounds, totalRepairRounds, disabledTools, repairer)
 			if repairErr != nil {
-				e.failTask(taskID, fmt.Sprintf("AI 失败分析/修复失败（第 %d/%d 轮）：%v；原始错误：%s", repairRounds, e.cfg.MaxAIRepairRounds, repairErr, steps[i].ErrorMessage), types.TaskRunning)
+				e.failTask(taskID, fmt.Sprintf("AI 失败分析/修复失败（第 %d/%d 轮，总计 %d/%d）：%v；原始错误：%s", repairRounds, e.cfg.MaxAIRepairRounds, totalRepairRounds, e.cfg.MaxTotalRepairRounds, repairErr, steps[i].ErrorMessage), types.TaskRunning)
 				return
 			}
 			if updatedSteps == nil {
@@ -494,7 +520,37 @@ func (e *Engine) runStep(ctx context.Context, task *types.Task, step *types.Task
 	}
 }
 
-func (e *Engine) repairFailedPlan(ctx context.Context, taskID string, steps []types.TaskStep, failedIndex, round int, repairer FailureAnalyzer) ([]types.TaskStep, int, error) {
+func isUnavailableToolError(errMsg string) bool {
+	lower := strings.ToLower(errMsg)
+	return strings.Contains(errMsg, "未找到可执行命令") ||
+		strings.Contains(lower, "executable file not found") ||
+		strings.Contains(lower, "not found in %path%") ||
+		strings.Contains(lower, "not found in $path")
+}
+
+func appendUniqueString(items []string, value string) []string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return items
+	}
+	for _, existing := range items {
+		if existing == value {
+			return items
+		}
+	}
+	return append(items, value)
+}
+
+func containsString(items []string, value string) bool {
+	for _, item := range items {
+		if item == value {
+			return true
+		}
+	}
+	return false
+}
+
+func (e *Engine) repairFailedPlan(ctx context.Context, taskID string, steps []types.TaskStep, failedIndex, round, totalRound int, disabledTools []string, repairer FailureAnalyzer) ([]types.TaskStep, int, error) {
 	task, err := e.store.GetTask(taskID)
 	if err != nil || task.Status != types.TaskRunning {
 		return nil, 0, nil
@@ -525,13 +581,16 @@ func (e *Engine) repairFailedPlan(ctx context.Context, taskID string, steps []ty
 		failedAndPending = failedAndPending[:1]
 	}
 	e.emitWithSession(taskID, task.ConversationID, "task.repairing", map[string]any{
-		"step_id": failed.ID, "round": round, "max_rounds": e.cfg.MaxAIRepairRounds, "error": failed.ErrorMessage,
+		"step_id": failed.ID, "round": round, "max_rounds": e.cfg.MaxAIRepairRounds,
+		"total_round": totalRound, "max_total_rounds": e.cfg.MaxTotalRepairRounds,
+		"error": failed.ErrorMessage, "disabled_tools": disabledTools,
 	})
 	repairCtx := e.usageContext(e.progressContext(ctx, taskID, task.ConversationID, failed.ID, "repairing"), taskID, task.ConversationID, failed.ID, "repairing")
 	outcome, err := repairer.Repair(repairCtx, FailureAnalysisRequest{
 		Task: task, FailedStep: failed, Error: failed.ErrorMessage, PreviousFailure: previousFailure,
 		CompletedSteps: completed, RemainingSteps: failedAndPending, SupersededSteps: remaining,
 		Messages: messages, RepairRound: round, MaxRepairRounds: e.cfg.MaxAIRepairRounds,
+		DisabledTools: append([]string(nil), disabledTools...),
 	})
 	if err != nil {
 		return nil, 0, err
@@ -544,10 +603,17 @@ func (e *Engine) repairFailedPlan(ctx context.Context, taskID string, steps []ty
 	if err != nil {
 		return nil, 0, fmt.Errorf("修正版计划校验失败：%w", err)
 	}
+	for _, s := range repairedSteps {
+		if containsString(disabledTools, s.ToolName) {
+			return nil, 0, fmt.Errorf("修正版计划仍引用了已禁用工具：%s", s.ToolName)
+		}
+	}
 	if task.Plan != nil {
 		plan.Deliverable = task.Plan.Deliverable
 		plan.Continuation = task.Plan.Continuation
 	}
+	plan.TotalRepairRounds = totalRound
+	plan.DisabledTools = append([]string(nil), disabledTools...)
 	if len(repairedSteps) == 0 {
 		return nil, 0, errors.New("修复结果没有可执行步骤")
 	}
@@ -609,6 +675,7 @@ func (e *Engine) reconcileAfterRepair(ctx context.Context, taskID string, steps 
 		Task: task, FailureError: recovery.FailureError, CompletedSteps: completed,
 		RemainingSteps: append([]types.PlanStep(nil), recovery.RemainingSteps...), Messages: messages,
 		RepairRound: recovery.Round, MaxRepairRounds: recovery.MaxRounds,
+		DisabledTools: append([]string(nil), task.Plan.DisabledTools...),
 	})
 	if err != nil {
 		return nil, 0, err
@@ -632,12 +699,23 @@ func (e *Engine) reconcileAfterRepair(ctx context.Context, taskID string, steps 
 	if goal == "" {
 		goal = task.Plan.Goal
 	}
-	newPlan := &types.Plan{Goal: goal, Deliverable: task.Plan.Deliverable, Continuation: task.Plan.Continuation}
+	newPlan := &types.Plan{
+		Goal:              goal,
+		Deliverable:       task.Plan.Deliverable,
+		Continuation:      task.Plan.Continuation,
+		TotalRepairRounds: task.Plan.TotalRepairRounds,
+		DisabledTools:     append([]string(nil), task.Plan.DisabledTools...),
+	}
 	var suffix []types.TaskStep
 	if len(suffixPlan.Steps) > 0 {
 		_, suffix, err = e.validatePlan(current, &PlanOutcome{Plan: suffixPlan})
 		if err != nil {
 			return nil, 0, fmt.Errorf("修复后剩余计划校验失败：%w", err)
+		}
+		for _, s := range suffix {
+			if containsString(task.Plan.DisabledTools, s.ToolName) {
+				return nil, 0, fmt.Errorf("修复后剩余计划仍引用了已禁用工具：%s", s.ToolName)
+			}
 		}
 	}
 	combined := append([]types.TaskStep(nil), steps...)

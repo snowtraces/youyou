@@ -136,11 +136,13 @@ type TaskCreateInput struct {
 }
 
 type Plan struct {
-	Goal         string            `json:"goal"`
-	Deliverable  *Deliverable      `json:"deliverable,omitempty"`
-	Steps        []PlanStep        `json:"steps"`
-	Recovery     *PlanRecovery     `json:"recovery,omitempty"`
-	Continuation *PlanContinuation `json:"continuation,omitempty"`
+	Goal              string            `json:"goal"`
+	Deliverable       *Deliverable      `json:"deliverable,omitempty"`
+	Steps             []PlanStep        `json:"steps"`
+	Recovery          *PlanRecovery     `json:"recovery,omitempty"`
+	Continuation      *PlanContinuation `json:"continuation,omitempty"`
+	TotalRepairRounds int               `json:"total_repair_rounds,omitempty"`
+	DisabledTools     []string          `json:"disabled_tools,omitempty"`
 }
 
 // Deliverable is the concrete artifact a task promises to produce. It is set
