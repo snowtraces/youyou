@@ -102,9 +102,13 @@ export function ChatTaskActivity({
     effectiveTask.status === "PENDING";
 
   return (
-    <section className="chat-live-step" aria-label="当前步骤实时明细" aria-live="polite">
+    <section
+      className={showSpinner ? "chat-live-step is-active" : "chat-live-step"}
+      aria-label="当前步骤实时明细"
+      aria-live="polite"
+    >
       <header className="chat-live-step__head">
-        {showSpinner && <LoaderCircle size={13} className="spin chat-live-step__spinner" aria-hidden="true" />}
+        {showSpinner && <LoaderCircle size={13} className="icon spin chat-live-step__spinner" aria-hidden="true" />}
         <span className="chat-live-step__title" title={headerTitle}>{headerTitle}</span>
         {currentStep && (
           <code className="chat-live-step__tool">{currentStep.tool_name || "模型推理"}</code>
@@ -136,10 +140,17 @@ export function ChatTaskActivity({
           ) : (
             <p className="chat-live-step__empty">
               {effectiveTask.status === "PLANNING"
-                ? "正在分析需求并生成执行计划…"
+                ? "正在分析需求并生成执行计划"
                 : effectiveTask.status === "WAITING_APPROVAL"
-                  ? "等待你在右侧任务巡检中处理审批…"
-                  : "正在执行当前步骤…"}
+                  ? "等待你在右侧任务巡检中处理审批"
+                  : "正在执行当前步骤"}
+              {showSpinner ? (
+                <span className="thinking-dots" aria-hidden="true">
+                  <span>.</span><span>.</span><span>.</span>
+                </span>
+              ) : (
+                "…"
+              )}
             </p>
           )}
         </div>

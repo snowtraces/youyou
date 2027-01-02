@@ -56,17 +56,20 @@ export function Button({
 export function Badge({
   tone = "neutral",
   icon: Icon,
+  spin,
   children,
   className,
 }: {
   tone?: Tone;
   icon?: LucideIcon;
+  spin?: boolean;
   children: ReactNode;
   className?: string;
 }) {
+  const shouldSpin = spin ?? Icon === LoaderCircle;
   return (
     <span className={cx("badge", `badge--${tone}`, className)}>
-      {Icon && <Icon size={12} className={cx("icon", Icon === LoaderCircle && "spin")} aria-hidden="true" />}
+      {Icon && <Icon size={12} className={cx("icon", shouldSpin && "spin")} aria-hidden="true" />}
       {children}
     </span>
   );

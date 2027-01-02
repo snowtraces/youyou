@@ -254,14 +254,87 @@ export function ChatPage() {
   };
 
   const handleComposerKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === "Escape") {
+      if (renameOpen || deleteOpen || workspacePanelOpen || conversationMenuOpen) return;
+      event.currentTarget.blur();
+      return;
+    }
     if (event.key !== "Enter") return;
     // Enter confirms an IME candidate while composing; it must never submit.
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-    if (event.shiftKey) return;
-    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.shiftKey || event.altKey) return;
     event.preventDefault();
     void handleSend();
   };
+
+  // Standard chat reading & navigation shortcuts when not typing in an input or modal.
+  useEffect(() => {
+    const isEditableTarget = (target: EventTarget | null) => {
+      if (!(target instanceof HTMLElement)) return false;
+      if (target.isContentEditable) return true;
+      const tag = target.tagName;
+      return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+    };
+
+    const isInteractiveTarget = (target: EventTarget | null) => {
+      if (!(target instanceof HTMLElement)) return false;
+      return Boolean(target.closest("button, a, summary, [role='button'], [role='link'], [role='switch'], [role='tab']"));
+    };
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      if (renameOpen || deleteOpen || workspacePanelOpen || conversationMenuOpen) return;
+      if (document.querySelector(".modal-backdrop")) return;
+      if (isEditableTarget(event.target)) return;
+
+      const scroller = scrollRef.current;
+      if (!scroller) return;
+
+      const key = event.key;
+      const hasMetaOrCtrl = event.ctrlKey || event.metaKey;
+      const pageStep = Math.max(160, Math.round(scroller.clientHeight * 0.85));
+      const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const behavior: ScrollBehavior = reduce ? "auto" : "smooth";
+
+      if (key === "/" && !hasMetaOrCtrl && !event.altKey && !event.shiftKey) {
+        event.preventDefault();
+        textareaRef.current?.focus();
+        return;
+      }
+
+      if (hasMetaOrCtrl || event.altKey) return;
+
+      if (key === " " || event.code === "Space") {
+        if (isInteractiveTarget(event.target)) return;
+        event.preventDefault();
+        scroller.scrollBy({ top: event.shiftKey ? -pageStep : pageStep, behavior });
+        return;
+      }
+
+      if (key === "PageDown") {
+        event.preventDefault();
+        scroller.scrollBy({ top: pageStep, behavior });
+      } else if (key === "PageUp") {
+        event.preventDefault();
+        scroller.scrollBy({ top: -pageStep, behavior });
+      } else if (key === "ArrowDown" && !isInteractiveTarget(event.target)) {
+        event.preventDefault();
+        scroller.scrollBy({ top: 96, behavior: "auto" });
+      } else if (key === "ArrowUp" && !isInteractiveTarget(event.target)) {
+        event.preventDefault();
+        scroller.scrollBy({ top: -96, behavior: "auto" });
+      } else if (key === "Home") {
+        event.preventDefault();
+        scroller.scrollTo({ top: 0, behavior });
+      } else if (key === "End") {
+        event.preventDefault();
+        scroller.scrollTo({ top: scroller.scrollHeight, behavior });
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [renameOpen, deleteOpen, workspacePanelOpen, conversationMenuOpen]);
 
   const focusTextarea = () => window.requestAnimationFrame(() => textareaRef.current?.focus());
   const applyPrompt = (prompt: string) => {
@@ -537,7 +610,7 @@ export function ChatPage() {
           </div>
         </header>
 
-        <div className="chat-scroll" ref={scrollRef}>
+        <div className="chat-scroll" ref={scrollRef} tabIndex={-1} aria-label="对话消息区域">
           {waitingForMessages ? (
             <div className="chat-loading">
               <SkeletonRows count={3} />
@@ -952,7 +1025,11 @@ function MessageItem({
               title="在右侧任务巡检中查看"
               aria-label={`${taskLabel}，点击查看任务`}
             >
-              <ListChecks size={13} aria-hidden="true" />
+              {meta?.spin ? (
+                <meta.icon size={13} className="icon spin" aria-hidden="true" />
+              ) : (
+                <ListChecks size={13} aria-hidden="true" />
+              )}
               {taskLabel}
               <ArrowUpRight size={12} aria-hidden="true" />
             </button>

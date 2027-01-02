@@ -204,7 +204,7 @@ export function taskStatusMeta(status: TaskStatus | string): StatusMeta {
     case "PLANNING":
       return { label: "规划中", tone: "info", icon: LoaderCircle, spin: true };
     case "RUNNING":
-      return { label: "执行中", tone: "success", icon: CircleDot };
+      return { label: "执行中", tone: "success", icon: LoaderCircle, spin: true };
     case "WAITING_APPROVAL":
       return { label: "等待审批", tone: "warning", icon: AlertTriangle };
     case "WAITING_INPUT":
@@ -212,7 +212,7 @@ export function taskStatusMeta(status: TaskStatus | string): StatusMeta {
     case "PAUSED":
       return { label: "已暂停", tone: "warning", icon: PauseCircle };
     case "RETRYING":
-      return { label: "重试中", tone: "info", icon: RefreshCw };
+      return { label: "重试中", tone: "info", icon: RefreshCw, spin: true };
     case "COMPLETED":
       return { label: "已完成", tone: "success", icon: CheckCircle2 };
     case "FAILED":
@@ -233,7 +233,7 @@ export function stepStatusMeta(status: string): StatusMeta {
     case "WAITING_APPROVAL":
       return { label: "等待审批", tone: "warning", icon: Clock };
     case "RETRYING":
-      return { label: "重试中", tone: "info", icon: RefreshCw };
+      return { label: "重试中", tone: "info", icon: RefreshCw, spin: true };
     case "COMPLETED":
       return { label: "已完成", tone: "success", icon: CheckCircle2 };
     case "FAILED":
