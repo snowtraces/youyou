@@ -1,6 +1,6 @@
 # Implementation Plan: youyou-computer-use
 
-> 依据：[CAPABILITY-MAP-cua.md](../CAPABILITY-MAP-cua.md) 及已批准的 5 份模块 Spec
+> 依据：[docs/cua/CAPABILITY-MAP-cua.md](../docs/cua/CAPABILITY-MAP-cua.md) 及已批准的 5 份模块 Spec
 > 目标：在不破坏现有运行时与单 `YOUYOU.exe` 分发的前提下，增量交付原生 Windows Computer Use 能力。
 
 ## 1. 阶段划分与依赖关系

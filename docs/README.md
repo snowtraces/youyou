@@ -22,6 +22,7 @@
   V1 已实现。
 - [架构决策记录（ADR）](ADR/README.md)：Wails 3 + React、持久化任务运行时、单可执行文件多模式。
 - [API 与事件协议](API.md)：Wails 绑定、任务/审批、Gateway、MCP 与备份恢复。
+- [原生桌面操控（Computer Use）规格](cua/CAPABILITY-MAP-cua.md)：能力地图及 5 个模块 Spec（`cua-policy`、`cua-vision`、`cua-backend`、`cua-tools`、`cua-runtime`）。
 - [本地语音](voice.md)：`internal/voice` 的架构、资源校验、隐私边界和已知限制。
 
 ## 验证
