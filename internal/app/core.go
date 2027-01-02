@@ -22,6 +22,10 @@ import (
 	event "github.com/snowtraces/youyou/internal/bus"
 	"github.com/snowtraces/youyou/internal/credential"
 	cuabackend "github.com/snowtraces/youyou/internal/cua/backend"
+	"github.com/snowtraces/youyou/internal/cua/browser"
+	"github.com/snowtraces/youyou/internal/cua/browserpolicy"
+	"github.com/snowtraces/youyou/internal/cua/browsertools"
+	"github.com/snowtraces/youyou/internal/cua/cdp"
 	cuapolicy "github.com/snowtraces/youyou/internal/cua/policy"
 	cuatools "github.com/snowtraces/youyou/internal/cua/tools"
 	"github.com/snowtraces/youyou/internal/memory"
@@ -79,6 +83,8 @@ type Core struct {
 	CUAGate       *cuapolicy.Gate
 	CUABackend    cuabackend.Backend
 	CUAShots      *cuatools.ScreenshotStore
+	BrowserGate   *browserpolicy.Gate
+	BrowserMgr    *browser.Manager
 
 	webSearch      *websearch.Adapter
 	webFetcher     *websearch.Fetcher
@@ -218,6 +224,33 @@ func New(cfg Config) (*Core, error) {
 		// explicitly enabled by the user in Settings / Tools.
 		_ = registry.SetEnabled(adapter.Name(), false)
 	}
+	logBrowserAudit := func(ev browserpolicy.AuditEvent) {
+		logger.Info("cua.browser.audit",
+			"phase", ev.Phase,
+			"task_id", ev.TaskID,
+			"kind", ev.Kind,
+			"endpoint", ev.Target.Endpoint,
+			"is_loopback", ev.Target.IsLoopback,
+			"target_kind", ev.Target.TargetKind,
+			"action", ev.Decision.Action,
+			"rule", ev.Decision.Rule,
+			"risk", ev.Decision.Risk.String(),
+			"text_summary", ev.TextSummary,
+		)
+	}
+	browserGate := browserpolicy.NewGate(cuaGate, browserpolicy.Hooks{
+		OnSubmit:  logBrowserAudit,
+		OnPrepare: logBrowserAudit,
+	})
+	browserMgr := browser.NewManager(browserGate)
+	for _, adapter := range browsertools.NewAll(browserMgr, cuaShots) {
+		if err := register(adapter); err != nil {
+			return cleanup(err)
+		}
+		// Safety default: browser/Electron/Node CDP tools are registered but
+		// disabled until explicitly enabled by the user in Settings / Tools.
+		_ = registry.SetEnabled(adapter.Name(), false)
+	}
 	var mcpManager *mcpclient.Manager
 	if mcpConfigs, cfgErr := mcpclient.LoadConfigFile(mcpclient.DefaultConfigPath(absData)); cfgErr != nil {
 		logger.Warn("load MCP configuration failed", "error", cfgErr)
@@ -261,6 +294,52 @@ func New(cfg Config) (*Core, error) {
 	}
 	engine := task.NewEngine(store, registry, sec, bus, plannerSvc, logger, engineCfg, workspaces)
 	engine.SetApprovalGranter(func(taskID, toolName string, input json.RawMessage) error {
+		if strings.HasPrefix(toolName, "browser.") {
+			// Evaluate ALWAYS requires explicit approval per call.
+			if toolName == tool.BrowserEvaluate {
+				return nil
+			}
+			var args struct {
+				Endpoint     string `json:"endpoint"`
+				TargetID     string `json:"target_id"`
+				URL          string `json:"url"`
+				DailyProfile bool   `json:"daily_profile"`
+				UseDaily     bool   `json:"use_daily_profile"`
+				SessionID    string `json:"session_id"`
+			}
+			if err := json.Unmarshal(input, &args); err != nil {
+				return nil
+			}
+			endpoint := strings.TrimSpace(args.Endpoint)
+			if toolName == tool.BrowserLaunch && endpoint == "" {
+				endpoint = browser.LocalLaunchEndpoint
+			} else if endpoint != "" {
+				if ep, err := cdp.NormalizeEndpoint(endpoint); err == nil && ep.BaseURL != "" {
+					endpoint = ep.BaseURL
+				}
+			}
+			target := browserpolicy.Target{
+				Endpoint:  endpoint,
+				TargetID:  args.TargetID,
+				URL:       args.URL,
+				DailyProf: args.DailyProfile || args.UseDaily,
+			}
+			if args.SessionID != "" {
+				for _, s := range browserMgr.ListSessions(taskID) {
+					if s.SessionID == args.SessionID {
+						target.Endpoint = s.Endpoint
+						target.TargetID = s.TargetID
+						if target.URL == "" {
+							target.URL = s.URL
+						}
+						target.DailyProf = target.DailyProf || s.DailyProf
+						break
+					}
+				}
+			}
+			browserGate.GrantTarget(taskID, target)
+			return nil
+		}
 		if !strings.HasPrefix(toolName, "computer.") {
 			return nil
 		}
@@ -323,6 +402,12 @@ func New(cfg Config) (*Core, error) {
 		if removed := cuaGate.RevokeTask(t.ID); removed > 0 {
 			logger.Info("cua.grants.revoked_on_terminal", "task_id", t.ID, "count", removed)
 		}
+		if removed := browserGate.RevokeTask(t.ID); removed > 0 {
+			logger.Info("cua.browser.grants.revoked_on_terminal", "task_id", t.ID, "count", removed)
+		}
+		if closed := browserMgr.CloseTask(t.ID); closed > 0 {
+			logger.Info("cua.browser.sessions.closed_on_terminal", "task_id", t.ID, "count", closed)
+		}
 		cuaShots.ClearTask(t.ID)
 	})
 
@@ -345,6 +430,7 @@ func New(cfg Config) (*Core, error) {
 		Voice: voiceMgr, Planner: plannerSvc, Engine: engine, Chat: chatSvc,
 		Notifications: notificationSvc, MCP: mcpManager,
 		CUAGate: cuaGate, CUABackend: cuaBackend, CUAShots: cuaShots,
+		BrowserGate: browserGate, BrowserMgr: browserMgr,
 		startedAt: types.NowMS(),
 		webSearch: webSearch, webFetcher: webFetcher,
 	}
@@ -405,6 +491,9 @@ func (c *Core) Stop(ctx context.Context) error {
 	var errs []error
 	if c.MemoryAuto != nil {
 		c.MemoryAuto.Stop(ctx)
+	}
+	if c.BrowserMgr != nil {
+		c.BrowserMgr.Close()
 	}
 	if c.Scheduler != nil {
 		if err := c.Scheduler.Stop(ctx); err != nil {

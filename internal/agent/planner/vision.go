@@ -43,7 +43,7 @@ func (p *Planner) buildContinueUserMessage(userText string, steps []types.TaskSt
 func latestScreenshotID(steps []types.TaskStep) string {
 	for i := len(steps) - 1; i >= 0; i-- {
 		step := steps[i]
-		if step.ToolName != tool.ComputerScreenshot || step.Status != types.StepCompleted || step.Output == nil {
+		if (step.ToolName != tool.ComputerScreenshot && step.ToolName != tool.BrowserScreenshot) || step.Status != types.StepCompleted || step.Output == nil {
 			continue
 		}
 		var result *types.ToolResult
